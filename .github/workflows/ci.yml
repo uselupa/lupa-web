@@ -17,7 +17,7 @@ jobs:
         id: code
         run: |
           if [ -f package.json ]; then echo "node=true" >> "$GITHUB_OUTPUT"; else echo "::notice::No package.json yet, so there is nothing to build or test"; fi
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: steps.code.outputs.node == 'true'
         with:
           node-version: "24"

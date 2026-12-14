@@ -63,11 +63,9 @@ export function App() {
   const [menu, setMenu] = useState(false);
   const menuWas = useRef(false);
   useEffect(() => {
-    const parts = Array.from(document.querySelectorAll<HTMLElement>("main.view, .shellcrumbs, nav[aria-label='Watches and classes']"));
-    for (const el of parts) { if (menu) el.setAttribute("inert", ""); else if (menuWas.current) el.removeAttribute("inert"); }
     if (menuWas.current && !menu) document.querySelector<HTMLElement>(".menubtn")?.focus();
     menuWas.current = menu;
-  }, [menu, view]);
+  }, [menu]);
   const [railOpen, setRailOpen] = useState(false);
   const [from, setFrom] = useState<View | null>(null);
   const [files, setFiles] = useState<Record<string, string>>({});

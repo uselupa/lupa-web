@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { View } from "@lupa/core";
 import type { AppInfo, Me } from "./lupa";
 import { Logo } from "./Logo";
@@ -125,7 +125,7 @@ export function TopBar(p: TopBarProps) {
       <span className="topright">
         {!me.write && <span className="lookpill" title="You can read everything. You cannot start or stop a watch.">Can only look</span>}
         <span className="who">{me.name}</span>
-        <button type="button" className="menubtn" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={onMenu}>
+        <button type="button" className="menubtn" aria-label="Menu" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={onMenu}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg><span>Menu</span>
         </button>
       </span>
@@ -147,22 +147,39 @@ export interface MenuProps {
 
 /** The Menu: one list of six places, who is signed in, Sign out. */
 export function MenuPanel({ app, me, current, from, onPlace, onSignOut, onClose }: MenuProps) {
-  const first = useRef<HTMLButtonElement>(null);
-  const closer = useRef(onClose);
-  closer.current = onClose;
-  useEffect(() => {
-    first.current?.focus();
-    const on = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closer.current(); } };
-    document.addEventListener("keydown", on, true);
-    return () => document.removeEventListener("keydown", on, true);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    element.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+    return () => element.close();
   }, []);
+
   return (
-    <>
-      <div className="menuscrim" onClick={onClose} />
-      <div className="menupanel" role="dialog" aria-label="Menu">
+    <dialog ref={dialog} className="menudialog" aria-label="Menu" aria-modal="true" onCancel={(event) => {
+      event.preventDefault();
+      onClose();
+    }} onClick={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }} onKeyDown={(event) => {
+      if (event.key !== "Tab") return;
+      const controls = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not([disabled])");
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }}>
+      <div className="menupanel">
         <nav className="menuplaces" aria-label="Places in the Menu">
-          {PLACES.map((place, i) => (
-            <button type="button" key={place.key} ref={i === 0 ? first : undefined} className={"menuitem" + (place.key === current ? " now" : "")} aria-current={place.key === current ? "page" : undefined} onClick={() => onPlace(place.key)}>
+          {PLACES.map((place) => (
+            <button type="button" key={place.key} className={"menuitem" + (place.key === current ? " now" : "")} aria-current={place.key === current ? "page" : undefined} onClick={() => onPlace(place.key)}>
               {ICONS[place.key]}
               <span><b>{place.title}</b><span className="note">{place.note(app)}</span></span>
             </button>
@@ -170,9 +187,10 @@ export function MenuPanel({ app, me, current, from, onPlace, onSignOut, onClose 
         </nav>
         <hr />
         <div className="menuwho"><span>{"Signed in as " + me.name}</span><button type="button" className="linkbtn" onClick={onSignOut}>Sign out</button></div>
+        <button type="button" className="linkbtn" onClick={onClose}>Close menu</button>
         <p className="menunote">{"Esc or Back closes this menu and returns to " + from + ". It is one step in history."}</p>
       </div>
-    </>
+    </dialog>
   );
 }
 

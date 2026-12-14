@@ -29,9 +29,9 @@ with Stack(server_port=7622, web_port=8083) as s:
     pg.wait_for_function("location.hash.startsWith('#/class/')")
     s.check(True, "clicking a result opens the class")
     pg.fill("#find", "zzzqq")
-    try: pg.wait_for_function("(document.querySelector('.palette .say')||{}).textContent?.includes('has not used a class')", timeout=6000)
+    try: pg.wait_for_function("(document.querySelector('.palette .say')||{}).textContent?.includes('No matches found')", timeout=6000)
     except Exception: pass
-    s.check("has not used a class" in pg.locator(".palette .say").inner_text(), "no match says so")
+    s.check("No matches found" in pg.locator(".palette [role=status]").inner_text(), "no match says so")
     pg.keyboard.press("Escape")
     s.check(pg.locator(".palette").count() == 0, "Esc closes the palette")
     pg.goto(s.web + "#/")

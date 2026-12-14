@@ -22,6 +22,27 @@ export const FIND_EVENT = "lupa:find";
 /** Asks the search box to open with some text in it (the package name in the breadcrumb does this). */
 export const askFind = (text: string): void => { window.dispatchEvent(new CustomEvent(FIND_EVENT, { detail: text })); };
 
+const PAGE_SIZE = 14;
+const CLASS_CAP = 30; // /classes returns at most 30 names, without a total.
+const OUTLINE_LIMIT = 24;
+const OUTLINE_CONCURRENCY = 4;
+
+function rank(row: Row, wanted: string): number {
+  const name = (row.kind === "class" ? bare(row.name) : bare(row.method.name)).toLowerCase();
+  if (row.kind === "class" && (row.name.toLowerCase() === wanted || name === wanted)) return 0;
+  if (row.kind === "method" && name === wanted) return 1;
+  return (name.startsWith(wanted) ? 2 : 4) + (row.kind === "class" ? 0 : 1);
+}
+
+function inQualifiedScope(className: string, query: string): boolean {
+  const name = className.toLowerCase();
+  const wanted = query.toLowerCase().replace(/\.$/, "");
+  if (name === wanted || name.startsWith(wanted + ".") || name.startsWith(wanted + "$")) return true;
+  // Also support a partially typed conventional Java class name, but not a sibling package.
+  return /^[A-Z]/.test(bare(query)) && name.startsWith(wanted) &&
+    className.lastIndexOf(".") === wanted.lastIndexOf(".");
+}
+
 const kindOf = (row: Row): string => {
   if (row.kind === "class") return row.methods === null ? "class" : "class, " + (row.methods === 1 ? "1 method" : row.methods + " methods");
   const m = row.method;
@@ -46,87 +67,153 @@ export function Finder(props: FinderProps) {
   const [value, setValue] = useState("");
   const [open, setOpen] = useState(false);
   const [say, setSay] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [limited, setLimited] = useState(false);
+  const [methodLimited, setMethodLimited] = useState(false);
+  const [visible, setVisible] = useState(PAGE_SIZE);
   const [rows, setRows] = useState<Row[]>([]);
   const [active, setActive] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const latest = useRef("");
+  const request = useRef(0);
+  const currentApp = useRef(app);
+  const currentProps = useRef(props);
+  const previousApp = useRef(app);
+  currentApp.current = app;
+  currentProps.current = props;
   const timer = useRef<number | undefined>(undefined);
   const veryNarrow = useNarrow(480);
-  latest.current = value;
 
   const typed = value.trim();
   const line = /:(\d+)(?:-(\d+))?$/.exec(typed);
 
-  const search = async (text: string) => {
+  const search = (text: string, delay = 0) => {
+    clearTimeout(timer.current);
+    const id = ++request.current;
+    const app = currentApp.current;
+    const isCurrent = () => request.current === id && currentApp.current === app;
     setOpen(true);
+    setRows([]);
+    setActive(0);
+    setVisible(PAGE_SIZE);
+    setLimited(false);
+    setMethodLimited(false);
     if (text.length < 2 || !app) {
-      setRows([]);
+      setBusy(false);
       setSay(app ? "Type a few letters of a class name, for example Order. A line or a block also works: OrderService:42 or OrderService:40-58." : "No application is connected yet.");
       return;
     }
+    setBusy(true);
+    setSay("Searching…");
+
     const name = text.split(":")[0];
-    const wanted = (name.split(".").pop() ?? "").toLowerCase();
-    try {
-      const found = (await api.get<string[]>("/classes?app=" + encodeURIComponent(app) + "&q=" + encodeURIComponent(name.split(".").pop() ?? ""))).slice(0, 12);
-      if (latest.current.trim() !== text) return;
-      // Other classes of the same packages, so a method name finds methods in classes whose own name does not match.
-      let others: string[] = [];
-      if (!line && wanted.length >= 2) {
-        const known = [...recentClasses(app, props.probes, props.me.name), ...props.probes.filter((p) => p.app === app).map((p) => p.class)];
-        const roots = [...new Set(known.map((c) => (c.includes(".") ? c.split(".")[0] : "")).filter((r) => r.length >= 2))];
-        if (roots.length === 0) roots.push(app);
-        const lists = await Promise.all(roots.slice(0, 3).map((r) => api.get<string[]>("/classes?app=" + encodeURIComponent(app) + "&q=" + encodeURIComponent(r)).catch(() => [] as string[])));
-        if (latest.current.trim() !== text) return;
-        others = [...new Set(lists.flat())].filter((c) => !found.includes(c)).slice(0, 12);
-      }
-      const build = (): Row[] => {
-        const out: Row[] = [];
-        for (const c of found) {
-          const list = knownMethods(app, c);
-          out.push({ kind: "class", name: c, methods: list ? list.length : null });
+    const wanted = name.toLowerCase();
+    const qualified = name.includes(".");
+    const includeMethods = !text.includes(":") && !qualified;
+    const classes = (q: string) => api.get<string[]>("/classes?app=" + encodeURIComponent(app) + "&q=" + encodeURIComponent(q));
+    const run = async () => {
+      try {
+        const direct = await classes(name);
+        if (!isCurrent()) return;
+        const found = [...new Set(direct.filter((c) => !qualified || inQualifiedScope(c, name)))];
+        const candidates = new Set(found);
+        const build = (): Row[] => {
+          const out: Row[] = found.map((c) => ({ kind: "class", name: c, methods: knownMethods(app, c)?.length ?? null }));
+          if (includeMethods) for (const c of candidates) {
+            for (const m of knownMethods(app, c) ?? []) {
+              if (bare(m.name).toLowerCase().includes(wanted) && !m.name.startsWith("new ")) out.push({ kind: "method", name: c, method: m });
+            }
+          }
+          return out.sort((a, b) => rank(a, wanted) - rank(b, wanted));
+        };
+        setLimited(direct.length >= CLASS_CAP);
+        setRows(build()); // Never hold direct matches back waiting for package or outline requests.
+        if (includeMethods) {
+          setSay("Looking for matching methods…");
+          const { probes, me } = currentProps.current;
+          const known = [...recentClasses(app, probes, me.name), ...probes.filter((p) => p.app === app).map((p) => p.class)];
+          for (const c of known) candidates.add(c);
+          setRows(build());
+          // Search the packages in which the app has used classes, even when a class name doesn't match.
+          const roots = [...new Set([...known, ...found].map((c) => c.split(".").slice(0, -1).slice(0, 2).join(".")).filter((r) => r.length >= 2))];
+          if (!roots.length && app.length >= 2) roots.push(app);
+          const lists = await Promise.allSettled(roots.slice(0, 3).map(classes));
+          if (!isCurrent()) return;
+          let incomplete = !roots.length || roots.length > 3;
+          for (const list of lists) {
+            if (list.status === "rejected") { incomplete = true; continue; }
+            if (list.value.length >= CLASS_CAP) incomplete = true;
+            for (const c of list.value) candidates.add(c);
+          }
+          setRows(build());
+          // No unbounded fan-out: reuse cached outlines and stop queuing new ones on a stale search.
+          const directNames = new Set(found);
+          const unknownDirect = found.filter((c) => knownMethods(app, c) === undefined);
+          const unknownOther = [...candidates].filter((c) => !directNames.has(c) && knownMethods(app, c) === undefined);
+          const unknown = [...unknownDirect.slice(0, OUTLINE_LIMIT / 2), ...unknownOther, ...unknownDirect.slice(OUTLINE_LIMIT / 2)];
+          if (unknown.length > OUTLINE_LIMIT) incomplete = true;
+          const queue = unknown.slice(0, OUTLINE_LIMIT);
+          await Promise.all(Array.from({ length: Math.min(queue.length, OUTLINE_CONCURRENCY) }, async () => {
+            while (isCurrent() && queue.length) {
+              const c = queue.shift()!;
+              if (!await describeClass(app, c)) incomplete = true;
+              if (isCurrent()) setRows(build());
+            }
+          }));
+          if (!isCurrent()) return;
+          setMethodLimited(incomplete || !candidates.size);
         }
-        if (wanted) for (const c of [...found, ...others]) {
-          const list = knownMethods(app, c);
-          if (list) for (const m of list) if (bare(m.name).toLowerCase().includes(wanted) && !m.name.startsWith("new ")) out.push({ kind: "method", name: c, method: m });
-        }
-        const methods = out.filter((r) => r.kind === "method");
-        return methods.length ? [...out.filter((r) => r.kind === "class").slice(0, 8), ...methods].slice(0, 14) : out.slice(0, 14);
-      };
-      setRows(build()); setActive(0);
-      const none = () => "The application has not used a class" + (wanted && !line ? " or a method" : "") + " with “" + name + "” in its name yet.";
-      setSay(found.length === 0 && others.length === 0 ? none() : "");
-      // The first few classes are described, to say how many methods they have and to find methods by name.
-      if (!line) {
-        await Promise.all([...found.slice(0, 4), ...others].slice(0, 12).map((c) => describeClass(app, c)));
-        if (latest.current.trim() === text) { const built = build(); setRows(built); if (built.length === 0) setSay(none()); else setSay(""); }
+        setSay(build().length ? "" : "No matches found for “" + name + "”.");
+      } catch (failure) {
+        if (isCurrent()) { setRows([]); setSay("Could not search: " + (failure as Error).message); }
+      } finally {
+        if (isCurrent()) setBusy(false);
       }
-    } catch (failure) { setRows([]); setSay("Could not search: " + (failure as Error).message); }
+    };
+    if (delay) timer.current = window.setTimeout(() => void run(), delay);
+    else void run();
+  };
+
+  const dismiss = () => {
+    clearTimeout(timer.current);
+    ++request.current;
+    setOpen(false);
   };
 
   useEffect(() => {
+    if (previousApp.current !== app) {
+      previousApp.current = app;
+      setOpen(false);
+      setRows([]);
+    }
     const on = (event: KeyboardEvent) => {
       const tag = document.activeElement ? document.activeElement.tagName : "";
       if (slash && event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !/^(INPUT|SELECT|TEXTAREA)$/.test(tag) && !(document.activeElement as HTMLElement | null)?.isContentEditable) {
         event.preventDefault(); setExpanded(true); setTimeout(() => input.current?.focus(), 0);
       }
     };
-    const click = (event: MouseEvent) => { if (box.current && !box.current.contains(event.target as Node)) setOpen(false); };
+    const click = (event: MouseEvent) => { if (box.current && !box.current.contains(event.target as Node)) dismiss(); };
     const ask = (event: Event) => {
       if (big) return;
       const text = String((event as CustomEvent).detail ?? "");
       setExpanded(true); setValue(text); latest.current = text;
-      setTimeout(() => { input.current?.focus(); search(text.trim()); }, 0);
+      setTimeout(() => {
+        if (latest.current !== text) return;
+        if (document.activeElement !== input.current) input.current?.focus();
+        else search(text.trim());
+      }, 0);
     };
     document.addEventListener("keydown", on);
     document.addEventListener("click", click);
     window.addEventListener(FIND_EVENT, ask);
-    return () => { document.removeEventListener("keydown", on); document.removeEventListener("click", click); window.removeEventListener(FIND_EVENT, ask); clearTimeout(timer.current); };
+    return () => { document.removeEventListener("keydown", on); document.removeEventListener("click", click); window.removeEventListener(FIND_EVENT, ask); clearTimeout(timer.current); ++request.current; };
   }, [slash, big, app]);
 
   const choose = async (row: Row) => {
-    setOpen(false);
+    dismiss();
+    latest.current = "";
     setValue("");
     setExpanded(false);
     const found = row.name;
@@ -156,36 +243,46 @@ export function Finder(props: FinderProps) {
       </button>
     );
   }
-  const first = rows.length > 0;
+  const shown = rows.slice(0, visible);
+  const first = shown.length > 0;
   return (
     <div className={"finder" + (big ? " big" : " topbox") + (compact && !big ? " compact" : "")} id={big ? undefined : "top-finder"} ref={box}>
       <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="M13.2 13.2 17 17" /></svg>
       <input id={big ? "home-find" : "find"} ref={input} type="text" autoComplete="off" spellCheck={false} placeholder={placeholder} aria-label={big ? "Search a class or a method" : "Open a class or a method"}
-        aria-expanded={open} aria-controls={big ? "home-palette" : "palette"}
+        role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={big ? "home-matches" : "matches"}
+        aria-activedescendant={open && first ? (big ? "home-match-" : "match-") + Math.min(active, shown.length - 1) : undefined}
         value={value}
-        onFocus={() => search(typed)}
+        onFocus={() => search(latest.current.trim())}
         onBlur={() => { if (compact && !big && !latest.current) setTimeout(() => { if (document.activeElement !== input.current && !box.current?.contains(document.activeElement)) setExpanded(false); }, 150); }}
-        onChange={(e) => { setValue(e.target.value); latest.current = e.target.value; clearTimeout(timer.current); const text = e.target.value.trim(); timer.current = window.setTimeout(() => search(text), 180); }}
+        onChange={(e) => { setValue(e.target.value); latest.current = e.target.value; search(e.target.value.trim(), 180); }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             // The list closes first. Only when it is already closed does Esc leave the box.
-            if (open) { e.stopPropagation(); setOpen(false); } else { input.current?.blur(); }
+            if (open) { e.stopPropagation(); dismiss(); } else { input.current?.blur(); }
           }
-          if (e.key === "ArrowDown" && open && first) { e.preventDefault(); setActive((a) => Math.min(rows.length - 1, a + 1)); }
+          if (e.key === "ArrowDown" && open && first) { e.preventDefault(); setActive((a) => Math.min(shown.length - 1, a + 1)); }
           if (e.key === "ArrowUp" && open && first) { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
-          if (e.key === "Enter" && open && first) { e.preventDefault(); choose(rows[Math.min(active, rows.length - 1)]); }
+          if (e.key === "Enter" && open && first) { e.preventDefault(); choose(shown[Math.min(active, shown.length - 1)]); }
         }} />
       <kbd>/</kbd>
       {open && (
-        <div id={big ? "home-palette" : "palette"} className="palette" role="listbox">
+        <div id={big ? "home-palette" : "palette"} className="palette">
           {first && <div className="say hintline">{"Matches for \"" + typed.split(":")[0] + "\". Enter opens the first. Esc closes this list first, before anything else."}</div>}
-          {!first && say && <div className="say">{say}</div>}
-          {rows.map((row, i) => (
-            <button type="button" role="option" aria-selected={i === active} className={i === active ? "on" : undefined} key={row.kind + row.name + (row.kind === "method" ? row.method.line : "")} onMouseEnter={() => setActive(i)} onClick={() => choose(row)}>
+          {say && <div className="say" role="status">{say}{busy && !first && <> <progress aria-hidden="true" style={{ width: "2.5em", height: "0.5em", verticalAlign: "middle" }} /></>}</div>}
+          {!busy && limited && <div className="say">The server may have more class matches. Refine your search to find them.</div>}
+          {!busy && methodLimited && <div className="say">Method search only checked available outlines for a limited set of classes.</div>}
+          <div id={big ? "home-matches" : "matches"} role="listbox" aria-label="Search matches">
+          {shown.map((row, i) => (
+            <button type="button" id={(big ? "home-match-" : "match-") + i} role="option" aria-selected={i === active} className={i === active ? "on" : undefined} key={row.kind + row.name + (row.kind === "method" ? [row.method.name, row.method.line, ...row.method.params].join(":") : "")} onMouseEnter={() => setActive(i)} onClick={() => choose(row)}>
               <b className="mono">{row.kind === "class" ? row.name : methodLabel(row)}</b>
               <span>{line ? "watch " + (line[2] ? "lines " + line[1] + " to " + line[2] : "line " + line[1]) : kindOf(row)}</span>
             </button>
           ))}
+          </div>
+          {rows.length > PAGE_SIZE && <div className="say">
+            Showing {shown.length} of {rows.length} matches found.
+            {shown.length < rows.length && <button type="button" onClick={() => setVisible((size) => size + PAGE_SIZE)}>Show more</button>}
+          </div>}
         </div>
       )}
     </div>

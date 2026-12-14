@@ -6,7 +6,7 @@ import type { Shared } from "./shared";
 import { PageTitle } from "./Shell";
 import { NoProgram, hasApp } from "./RequestsParts";
 import { watchTitle } from "./Rail";
-import { ago, bare, describeClass, knownMethods, spelled, stopsIn } from "./describe";
+import { bare, describeClass, knownMethods, spelled, stopsIn } from "./describe";
 
 interface Kept { whose: "mine" | "everyone"; search: string; shown: number; done: boolean }
 
@@ -28,26 +28,6 @@ function groupOf(p: Probe): Group {
 
 const LOCK = <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2" /><path d="M7 9V6a3 3 0 0 1 6 0v3" /></svg>;
 const TICK = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.2 3.2L15 6.8" /></svg>;
-
-/** When the newest value of each watch came in, asked once for each change in the number of captures. */
-function useNewest(app: string, list: Probe[]): Record<string, string> {
-  const [seen, setSeen] = useState<Record<string, { hits: number; time: string }>>({});
-  const wanted = list.filter((p) => p.hits > 0 && seen[p.id]?.hits !== p.hits);
-  const signature = wanted.map((p) => p.id + ":" + p.hits).join(",");
-  useEffect(() => {
-    let live = true;
-    for (const p of wanted) {
-      api.get<{ time: string }[]>("/events?limit=1&app=" + encodeURIComponent(app) + "&probe=" + encodeURIComponent(p.id))
-        .then((rows) => { if (live && rows[0]?.time) setSeen((cur) => ({ ...cur, [p.id]: { hits: p.hits, time: rows[0].time } })); })
-        .catch(() => { /* the sentence just has no "newest" part */ });
-    }
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app, signature]);
-  const out: Record<string, string> = {};
-  for (const id of Object.keys(seen)) out[id] = seen[id].time;
-  return out;
-}
 
 const clockOf = (iso: string): string => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); };
 
@@ -77,7 +57,6 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
   const byGroup = (g: Group) => matching.filter((p) => groupOf(p) === g);
   const got = byGroup("got"), waiting = byGroup("waiting"), bad = byGroup("bad"), done = byGroup("done");
   const live = got.length + waiting.length;
-  const newest = useNewest(app, got);
 
   // Methods are asked once per class, so a line can be named "Line 49 in tryCatch".
   const classes = useMemo(() => [...new Set(matching.map((p) => p.class))], [matching]);
@@ -224,7 +203,7 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
           <>
             {(got.length + waiting.length + bad.length) > 0 && head}
             {group("got", "Got values", "Open one to see its runs next to the code.", got, (p) => row(p, "got",
-              p.kind === "exception" ? plural(p.hits, "error") + " caught" + (newest[p.id] ? ", newest " + ago(newest[p.id]) : "") : plural(p.hits, "run") + (newest[p.id] ? ", newest " + ago(newest[p.id]) : ""),
+              p.kind === "exception" ? plural(p.hits, "error") + " caught" : plural(p.hits, "run"),
               openBtn(p), undefined, stopsIn(p.expiresAt)), f.shown)}
             {group("waiting", "Waiting for your code to run", "Use the application so this code runs. The values appear here by themselves.", waiting, (p) => {
               const s = state(p);

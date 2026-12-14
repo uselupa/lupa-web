@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Probe } from "@lupa/core";
 import { newestWatch, plural, state } from "@lupa/core";
 import { api, mem, type Me, type Method } from "./lupa";
-import { bare, ago, describeClass, knownMethods, methodAt, spelled, stopsIn } from "./describe";
+import { bare, describeClass, knownMethods, methodAt, spelled, stopsIn } from "./describe";
 
 export interface RailProps {
   app: string;
@@ -26,10 +26,10 @@ export interface RailProps {
   drawer?: boolean;
 }
 
-/** The one-line sentence for a watch in the rail, built from the watch itself. `newest` is when the last value came in, if known. */
-export function watchSentence(p: Probe, newest: string | undefined, now: number = Date.now()): string {
+/** The one-line sentence for a watch in the rail, built from watch metadata without reading captured values. */
+export function watchSentence(p: Probe, now: number = Date.now()): string {
   const s = state(p);
-  if (s.key === "capturing") return "Got values. " + plural(p.hits, "run") + (newest ? ", newest " + ago(newest, now) : "");
+  if (s.key === "capturing") return "Got values. " + plural(p.hits, "run");
   if (s.key === "waiting" || s.key === "ready") { const left = stopsIn(p.expiresAt, now); return "Waiting for your code to run." + (left ? " Stops in " + left : ""); }
   if (s.key === "problem") return s.word + ".";
   return s.word + ".";
@@ -59,25 +59,6 @@ const useTick = (ms: number) => {
   const [, set] = useState(0);
   useEffect(() => { const t = setInterval(() => set((n) => n + 1), ms); return () => clearInterval(t); }, [ms]);
 };
-
-/** When the newest value of each watch came in. Asked once for each change in the number of captures. */
-function useNewest(app: string, watches: Probe[]): Record<string, string> {
-  const [seen, setSeen] = useState<Record<string, { hits: number; time: string }>>({});
-  const wanted = watches.filter((p) => p.hits > 0 && seen[p.id]?.hits !== p.hits);
-  const signature = wanted.map((p) => p.id + ":" + p.hits).join(",");
-  useEffect(() => {
-    let live = true;
-    for (const p of wanted) {
-      api.get<{ time: string }[]>("/events?limit=1&app=" + encodeURIComponent(app) + "&probe=" + encodeURIComponent(p.id))
-        .then((rows) => { if (live && rows[0]?.time) setSeen((cur) => ({ ...cur, [p.id]: { hits: p.hits, time: rows[0].time } })); })
-        .catch(() => { /* the sentence just has no "newest" part */ });
-    }
-    return () => { live = false; };
-  }, [app, signature]);
-  const out: Record<string, string> = {};
-  for (const id of Object.keys(seen)) out[id] = seen[id].time;
-  return out;
-}
 
 /** Classes the person could mean: the open one, the ones with watches, the ones opened lately, and what the application lists for the same package. */
 function useClassNames(app: string, probes: Probe[], className: string | undefined): string[] {
@@ -117,7 +98,6 @@ export function Rail(props: RailProps) {
   const here = useMemo(() => probes.filter((p) => p.app === app), [probes, app]);
   const mine = (p: Probe) => p.createdBy === me.name;
   const shown = useMemo(() => [...(me.write ? here.filter(mine) : here)].reverse().filter((p) => !state(p).done), [here, me.name, me.write]);
-  const newest = useNewest(app, shown);
   const classes = useClassNames(app, probes, className);
 
   // Classes with a watch of yours need their methods to be named ("Line 49 in tryCatch").
@@ -194,7 +174,7 @@ export function Rail(props: RailProps) {
               <span className={"wdot " + dot} aria-hidden="true" />
               <span className="grow">
                 <b>{watchTitle(p, methodsOf(p.class))}</b>
-                <span className="sentence">{watchSentence(p, newest[p.id], now) + (mine(p) || !me.write ? (mine(p) ? "" : " (" + (p.createdBy ?? "someone") + ")") : "")}</span>
+                <span className="sentence">{watchSentence(p, now) + (mine(p) || !me.write ? (mine(p) ? "" : " (" + (p.createdBy ?? "someone") + ")") : "")}</span>
               </span>
             </button>
           );

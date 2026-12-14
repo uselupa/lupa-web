@@ -658,6 +658,11 @@ button.way.on { background: var(--brand); border-color: var(--brand); color: var
 .rail .ptitle small { font-size: 0.875rem; }
 .rail .ptitle .foldbtn { margin-left: auto; }
 .railwatches { display: flex; flex-direction: column; gap: 6px; }
+.railwgroup { min-width: 0; }
+.railwlabel, .railwclass { padding: 4px 10px; color: var(--muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.railwlabel { font-weight: 700; }
+.railwlabel small { margin-left: 4px; }
+.rail .wrow .grow { overflow-wrap: anywhere; }
 .rail .wrow { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; border: 0; border-radius: 11px; padding: 9px 10px; background: transparent; cursor: pointer; font-weight: 400; }
 .rail .wrow[aria-current="true"] { background: var(--raised); }
 .rail .wrow:hover { background: var(--raised); }

@@ -120,13 +120,15 @@ export function Rail(props: RailProps) {
   const newest = useNewest(app, shown);
   const classes = useClassNames(app, probes, className);
 
-  // Classes with a watch of yours need their methods to be named ("Line 49 in tryCatch").
-  const needed = useMemo(() => [...new Set(shown.map((p) => p.class))].filter((c) => c !== className), [shown, className]);
-  useEffect(() => {
-    let live = true;
-    for (const c of needed) if (knownMethods(app, c) === undefined) describeClass(app, c).then(() => { if (live) redraw((n) => n + 1); });
-    return () => { live = false; };
-  }, [app, needed.join(",")]);
+  const current = shown.filter((p) => p.class === className);
+  const recent = shown.filter((p) => p.class !== className);
+  const recentByClass = new Map<string, Probe[]>();
+  for (const p of recent.slice(0, 12)) {
+    const group = recentByClass.get(p.class) ?? [];
+    group.push(p);
+    recentByClass.set(p.class, group);
+  }
+
   const methodsOf = (c: string): Method[] | null | undefined => (c === className && methods ? methods : knownMethods(app, c));
 
   const open = (c: string) => folds[c] ?? (c === className || (className !== undefined && className.startsWith(c + "$")));
@@ -169,6 +171,22 @@ export function Rail(props: RailProps) {
   };
 
   const now = Date.now();
+  const watchRow = (p: Probe, inCurrent: boolean) => {
+    const s = state(p);
+    const dot = s.key === "capturing" ? "got" : s.key === "problem" ? "bad" : "wait";
+    // Avoid requesting outlines for unrelated watches: their group supplies the class name.
+    const title = inCurrent ? watchTitle(p, methodsOf(p.class))
+      : p.kind === "exception" ? "Errors" : p.endLine > p.line ? "Lines " + p.line + " to " + p.endLine : "Line " + p.line;
+    return (
+      <button type="button" key={p.id} className="wrow" aria-current={watchId === p.id ? "true" : undefined} onClick={() => onOpen(p.class, p.id)}>
+        <span className={"wdot " + dot} aria-hidden="true" />
+        <span className="grow">
+          <b>{title}</b>
+          <span className="sentence">{watchSentence(p, newest[p.id], now) + (!mine(p) && !me.write ? " (" + (p.createdBy ?? "someone") + ")" : "")}</span>
+        </span>
+      </button>
+    );
+  };
   if (!app) {
     // No program is connected: the words of the board Home-first-run.
     return (
@@ -186,20 +204,24 @@ export function Rail(props: RailProps) {
       <div className="ptitle"><span>{me.write ? "Your watches" : "Watches in " + app} <small>{shown.length}</small></span>{fold}</div>
       <div className="railwatches">
         {shown.length === 0 && <div className="empty">{me.write ? "You are not watching anything. Open a class and click a line." : "Nobody is watching anything in this application."}</div>}
-        {shown.slice(0, 12).map((p) => {
-          const s = state(p);
-          const dot = s.key === "capturing" ? "got" : s.key === "problem" ? "bad" : "wait";
-          return (
-            <button type="button" key={p.id} className="wrow" aria-current={watchId === p.id ? "true" : undefined} onClick={() => onOpen(p.class, p.id)}>
-              <span className={"wdot " + dot} aria-hidden="true" />
-              <span className="grow">
-                <b>{watchTitle(p, methodsOf(p.class))}</b>
-                <span className="sentence">{watchSentence(p, newest[p.id], now) + (mine(p) || !me.write ? (mine(p) ? "" : " (" + (p.createdBy ?? "someone") + ")") : "")}</span>
-              </span>
-            </button>
-          );
-        })}
-        {shown.length > 12 && <div className="empty">{(shown.length - 12) + " more in All watches"}</div>}
+        {className && (
+          <section className="railwgroup" aria-label="Watches in this class">
+            <div className="railwlabel">This class <small>{current.length}</small></div>
+            {current.length > 0 ? current.map((p) => watchRow(p, true)) : shown.length > 0 && <div className="empty">No active watches in this class.</div>}
+          </section>
+        )}
+        {recent.length > 0 && (
+          <section className="railwgroup" aria-label={className ? "Recent watches in other classes" : "Recent watches"}>
+            <div className="railwlabel">{className ? "Recent in other classes" : "Recent watches"}</div>
+            {[...recentByClass].map(([name, watches]) => (
+              <div className="railwgroup" key={name} role="group" aria-label={name}>
+                <div className="railwclass mono">{name}</div>
+                {watches.map((p) => watchRow(p, false))}
+              </div>
+            ))}
+            {recent.length > 12 && <div className="empty">{(recent.length - 12) + " more in All watches"}</div>}
+          </section>
+        )}
         <button type="button" className="raillink" onClick={onAll}>{me.write ? "Everyone's watches, with Stop" : "All watches"} <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" /></svg></button>
       </div>
       <hr className="railrule" />

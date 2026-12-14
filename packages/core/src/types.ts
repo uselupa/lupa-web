@@ -9,10 +9,18 @@ export interface Probe {
   endLine: number;
   label?: string;
   hits: number;
+  /** How many captures the watch stops at. */
+  maxHits?: number;
   status: string;
   ended?: string;
   expiresAt: string;
   createdBy?: string;
+  /** When the watch was started. */
+  createdAt?: string;
+  /** How many seconds the watch runs before it stops by itself. */
+  ttl?: number;
+  /** The condition the watch was started with, empty when there is none. */
+  when?: string;
   agents: AgentState[];
 }
 
@@ -44,6 +52,8 @@ export interface Run {
   focal?: { name: string; steps: { line: number; value: string }[]; line: number } | null;
   story?: { name: string; steps: { line: number; value: string }[]; line?: number } | null;
   result?: Change | null;
+  /** The request that was being served when the capture was taken. No agent reports it today, so it is normally absent. */
+  request?: { method: string; path: string; time: string };
 }
 
 export type View =

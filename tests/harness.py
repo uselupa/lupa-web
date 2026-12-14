@@ -68,8 +68,21 @@ class Stack:
     def sign_in(self, token=TOKEN):
         pg = self.page
         pg.goto(self.web)
-        pg.wait_for_selector("text=Use an access token instead")
-        pg.click("summary")
+        try:
+            pg.wait_for_selector("text=Use an access token instead", timeout=6000)
+        except Exception:
+            pg.click("button.menubtn")
+            pg.click("text=Sign out")
+            pg.wait_for_selector("text=Use an access token instead", timeout=15000)
+        for attempt in range(4):
+            try:
+                pg.click("summary:has-text(\"access token\")", timeout=8000)
+                break
+            except Exception:
+                if attempt == 3:
+                    raise
+                pg.goto(self.web)
+                pg.wait_for_selector("text=Use an access token instead", timeout=15000)
         pg.fill("input[autocomplete=off][type=password]", token)
         pg.click("text=Sign in with the token")
         pg.wait_for_selector("header.top", timeout=10000)

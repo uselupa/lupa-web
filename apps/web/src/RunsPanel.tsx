@@ -1,27 +1,50 @@
 import type { Probe, Run } from "@lupa/core";
-import { plural, shortClass, state } from "@lupa/core";
-
-const clock = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour12: false }); };
+import { plural, state } from "@lupa/core";
+import { compactValue } from "@lupa/core";
+import { ago, lambdaTimes, lineList, valuesByLine } from "./describe";
+import { HiddenNote, RecordedNote, Stepper } from "./Inspector";
+import type { Me } from "./lupa";
 
 interface Props {
   probe: Probe;
   runs: Run[];
   current: Run | null;
-  mode: "path" | "latest";
   className: string;
-  onMode(mode: "path" | "latest"): void;
+  me: Me;
   onPick(run: Run): void;
   fold?: React.ReactNode;
+  /** How often each lambda line reported in the run on screen. */
+  counts?: Map<number, number>;
+  /** The source text of a line, when the file is known. */
+  textOf?(line: number): string | undefined;
+  /** Whether the watched block is a whole method. */
+  scope?: "method" | "block";
 }
 
-/** The runs of a block watch, or the errors of an exception watch. */
-export function RunsPanel({ probe, runs, current, mode, className, onMode, onPick, fold }: Props) {
+const unpack = (name: string): string => name.replace(/^([a-z][\w$]*\.)+/, "");
+
+/** The runs of a block watch, or the errors of an exception watch, one at a time. */
+export function RunsPanel({ probe, runs, current, me, onPick, fold, counts, textOf, scope = "block" }: Props) {
   const block = probe.kind !== "exception" && probe.endLine > probe.line;
-  const heading = block ? "Runs through lines " + probe.line + "–" + probe.endLine : "Errors caught";
-  if (runs.length === 0) {
-    return <aside className="panel runs"><div className="ptitle"><span>{heading}</span><small>0</small>{fold}</div><div className="empty">{state(probe).text}</div></aside>;
+  const heading = block ? "Values" : "Errors seen";
+  const head = <div className="ptitle"><h2>{heading}</h2>{fold}</div>;
+  if (runs.length === 0 || !current) {
+    const s = state(probe);
+    return (
+      <aside className="panel runs values">
+        {head}
+        <p className="note">{s.done && probe.hits === 0 ? "Nothing to show. " + s.text : probe.hits > 0 && !s.done ? "Loading what the watch captured…" : s.text}</p>
+        <HiddenNote /><RecordedNote me={me} />
+      </aside>
+    );
   }
+  const index = runs.indexOf(current);
+  const pick = (i: number) => onPick(runs[i]);
+
   if (block) {
+    const rows = valuesByLine(current);
+    const inside = rows.some((r) => r.inside);
+    const lambdas = textOf ? lambdaTimes(current, counts, textOf, probe.line, probe.endLine) : null;
     const groups = new Map<string, Run[]>();
     for (const run of runs) { const list = groups.get(run.key!) ?? []; list.push(run); groups.set(run.key!, list); }
     const union = [...new Set(runs.flatMap((r) => r.path!))].sort((a, b) => a - b);
@@ -29,65 +52,80 @@ export function RunsPanel({ probe, runs, current, mode, className, onMode, onPic
       const skipped = union.filter((n) => !run.path!.includes(n));
       return skipped.length === 0 ? "All " + union.length + " lines ran" : (skipped.length === 1 ? "Line " : "Lines ") + skipped.join(", ").replace(/, (\d+)$/, " and $1") + " did not run";
     };
-    const row = (run: Run, count: number) => (
-      <button type="button" key={run.id + count} className="pathbtn" onClick={() => onPick(run)}
-        aria-current={Boolean(current && (mode === "path" ? current.key === run.key : current === run))}>
-        <span className="row1">
-          <span className="strip">{union.map((n) => <i key={n} className={run.path!.includes(n) ? undefined : "off"} />)}</span>
-          <b>{count ? plural(count, "run") : clock(run.time)}</b>
-        </span>
-        <span className="lbl">{label(run)}</span>
-        <span className="row3"><span>{count ? "latest " + clock(run.time) : run.host}</span><em>{run.result ? run.result.name + " " + run.result.value : ""}</em></span>
-      </button>
-    );
     const ordered = [...groups.values()].sort((a, b) => b.length - a.length);
     return (
-      <aside className="panel runs">
-        <div className="ptitle"><span>{heading}</span><small>{runs.length.toLocaleString()}</small>{fold}</div>
-        <div className="seg">
-          <button type="button" aria-pressed={mode === "path"} onClick={() => onMode("path")}>By path, {groups.size}</button>
-          <button type="button" aria-pressed={mode === "latest"} onClick={() => onMode("latest")}>Latest {Math.min(200, runs.length)}</button>
-        </div>
-        <div className="stack">
-          {mode === "path"
-            ? ordered.map((members) => row(members.find((r) => r.focal) ?? members[members.length - 1], members.length))
-            : [...runs].reverse().slice(0, 200).map((r) => row(r, 0))}
-        </div>
-        {current && current.story && current.story.steps.length > 1 && (
-          <div className="steps">
-            <span className="lbl"><span className="mono">{current.story.name}</span> in this run</span>
-            <div className="seq">
-              {current.story.steps.map((step, i) => (
-                <span key={i} style={{ display: "contents" }}>
-                  {i > 0 && <span className="arrow">→</span>}
-                  <span className={"st" + (i === current.story!.steps.length - 1 ? " last" : "")}><b>{step.value}</b><small>line {step.line}</small></span>
-                </span>
+      <aside className="panel runs values">
+        {head}
+        <Stepper noun="Run" index={index} count={runs.length} run={current} listed={probe.hits} onMove={pick} />
+        {groups.size > 1 && (
+          <>
+            <p className="note">{"Different ways through this " + scope + ":"}</p>
+            {ordered.map((members) => {
+              const here = members[0].key === current.key;
+              const newest = members[members.length - 1];
+              return (
+                <div key={members[0].key} className={"route" + (here ? " here" : "")} aria-current={here}>
+                  <span className="radio" aria-hidden="true" />
+                  <div className="grow"><b>{label(members[0])}</b><span>{plural(members.length, "run") + (here ? ". This is the run you are looking at." : ".")}</span></div>
+                  {!here && <button type="button" onClick={() => onPick(newest)}>Jump to newest</button>}
+                </div>
+              );
+            })}
+          </>
+        )}
+        {lambdas && (lambdas.ran.length > 0 || lambdas.never.length > 0) && (
+          <section className="runtimes" aria-label="Ran how many times">
+            <h3>Ran how many times</h3>
+            <p className="note">
+              {lambdas.ran.map((l, i) => "Line " + l.line + " ran " + (l.times === 1 ? "once" : l.times + " times") + (i === 0 ? " in this run." : ".")).join(" ")}
+              {lambdas.ran.length > 0 && lambdas.never.length > 0 ? " " : ""}
+              {lambdas.never.length > 0 && (lambdas.never.length === 1 ? "Line " : "Lines ") + lineList(lambdas.never) + " never ran."}
+            </p>
+          </section>
+        )}
+        <section className="byline" aria-label="Values by line">
+          <h3>Values by line</h3>
+          <p className="note">
+            {inside ? "A value read inside a lambda says its line. The others are what the value was before that line ran."
+              : (current.focal ? "Line " + current.focal.line + " ran 1 time in this run. " : "") + "Each value is what it was before that line ran."}
+          </p>
+          {rows.length === 0 ? <p className="note">No local variables were visible in this run.</p> : (
+            <div className="vtab" role="table" aria-label="Values by line">
+              <div className="vrow vhead" role="row"><span role="columnheader">Name</span><span role="columnheader">Value</span><span role="columnheader">Line it was read at</span></div>
+              {rows.map((r, i) => (
+                <div className="vrow" role="row" key={r.name + "/" + i}>
+                  <span className="vk" role="cell">{r.name}</span>
+                  <span className={"vv" + (r.value === "***" ? " masked" : r.value === "null" ? " nul" : "")} role="cell" title={r.value}>{compactValue(r.value)}</span>
+                  <span className="vline" role="cell">{(r.inside ? "line " : "before line ") + r.line}</span>
+                </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </section>
+        <HiddenNote /><RecordedNote me={me} />
       </aside>
     );
   }
-  const simple = shortClass(className).split("$")[0];
-  const elsewhere = current ? current.frames.filter((f) => f.where.split(".")[0] !== simple) : [];
+
+  const same = runs.filter((r) => r.what === current.what);
+  const newest = same[same.length - 1];
+  const where = current.frames.map((f) => ({ name: unpack(f.where.split(":")[0]), line: f.line, vals: [...f.vals].filter(([k]) => k !== "this") }));
   return (
-    <aside className="panel runs">
-      <div className="ptitle"><span>{heading}</span><small>{runs.length.toLocaleString()}</small>{fold}</div>
-      <div className="stack">
-        {[...runs].reverse().slice(0, 200).map((run) => (
-          <button type="button" key={run.id} className="pathbtn" onClick={() => onPick(run)} aria-current={current === run}>
-            <span className="row1"><span className="lbl err">{run.what}</span><b>{clock(run.time)}</b></span>
-            <span className="row3"><span>{run.frames.map((f) => f.where).join("  ←  ")}</span></span>
-          </button>
+    <aside className="panel runs values">
+      {head}
+      <div className="errcard"><b>{unpack(current.what ?? "")}</b><span>{"Passed through " + plural(where.length, "place") + ", newest " + ago(newest.time) + "."}</span></div>
+      <Stepper noun="Error" index={index} count={runs.length} run={current} listed={probe.hits} onMove={pick} />
+      <div className="passed">
+        <p className="note">The error passed through, in order. Last place last.</p>
+        {where.map((w, i) => (
+          <div key={w.name + w.line} className={"place" + (i === 0 ? " first" : "")}>
+            <div><b className="mono">{w.name}</b><span className="muted">{"line " + w.line}</span></div>
+            {w.vals.length > 0 && <div className="mono">{w.vals.map(([k, v]) => k + " = " + v).join(", ")}</div>}
+          </div>
         ))}
       </div>
-      {elsewhere.length > 0 && (
-        <div className="steps">
-          <span className="lbl">It also passed through other classes:</span>
-          {elsewhere.map((f) => <span key={f.where} className="mono muted">{f.where}</span>)}
-        </div>
-      )}
+      <p className="note">Only methods of your own code are listed. Stack trace and causes are not available yet.</p>
+      <HiddenNote /><RecordedNote me={me} />
     </aside>
   );
 }

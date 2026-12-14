@@ -1,7 +1,12 @@
 import { useEffect, type ReactNode } from "react";
 import { api } from "./lupa";
 import { endpointShape, type C, type Req } from "./RequestsState";
-import { Badge, ReplayPanel, advanced, dateTime, keptUntil, plural, prettyBody, shortClass } from "./RequestsParts";
+import { Badge, LOCK_ICON, LOOK_TEXT, dateTime, failed, keptUntil, plural, prettyBody, resultOf, shortClass, since } from "./RequestsParts";
+import { PageTitle } from "./Shell";
+
+/** What the Trace tab says when this request has no trace: the board's own sentence, plus how to get one. */
+const NO_TRACE = "No trace was recorded for this request. Trace appears after you trace the next request like this one: press Trace the next one like this.";
+const TABS_NOTE = "The tab shows what the application did while it served this request. Trace appears after you trace the next request like this. Values at the error and Stack appear only for a request that ended in an exception.";
 
 interface FlowEvent { at: number; kind: string; tag: string; text: string; source?: string; site?: string; ms?: number; note?: string; error: boolean }
 
@@ -264,6 +269,7 @@ function Values({ c, request }: { c: C; request: Req }) {
 
 function Calls({ request }: { request: Req }) {
   const calls: Req[] = (request.calls || []).filter((call: Req) => call.kind !== "http");
+  if (calls.length === 0) return <div className="empty">No database call was recorded in this request. Calls are recorded for requests served after a database driver is first used.</div>;
   const total = calls.reduce((sum, call) => sum + call.ms, 0);
   const seen = new Map<string, number>();
   for (const call of calls) seen.set(call.sql, (seen.get(call.sql) || 0) + 1);
@@ -291,29 +297,50 @@ function Calls({ request }: { request: Req }) {
   );
 }
 
+/** Where in the application the request failed: the method and line (from the values, else the stack) and the class to watch it in. */
+export function errorSite(request: Req): { where: string; line: number; className: string | null } | null {
+  if (!request.error) return null;
+  const frames: { cls: string; method: string; line: number }[] = [];
+  for (const m of String(request.stack || "").matchAll(/\bat ([\w.$]+)\.([\w$<>]+)\([^():]*:(\d+)\)/g)) frames.push({ cls: m[1], method: m[2], line: Number(m[3]) });
+  const top = request.values && request.values[0];
+  if (top) {
+    const hit = frames.find((f) => shortClass(f.cls) + "." + f.method === top.where && (!top.line || f.line === top.line)) ?? frames.find((f) => shortClass(f.cls) + "." + f.method === top.where);
+    return { where: top.where, line: top.line || (hit ? hit.line : 0), className: hit ? hit.cls : null };
+  }
+  const own = frames.find((f) => !/^(java|javax|jdk|sun|com\.sun|org\.springframework|org\.apache)\./.test(f.cls)) ?? frames[0];
+  return own ? { where: shortClass(own.cls) + "." + own.method, line: own.line, className: own.cls } : null;
+}
+
+function Fact({ label, children, tone }: { label: string; children: ReactNode; tone?: string }) {
+  return <div className="rq-fact"><dt>{label}</dt><dd className={tone}>{children}</dd></div>;
+}
+
 export function RequestDetail({ c, request }: { c: C; request: Req }) {
   const { list, info } = c;
   const index = list.findIndex((other) => other.id === request.id);
   const goTo = (target: Req) => { if (target) c.openRequest(target); };
   const waiting = c.traceCmd && c.traceCmd.state === "waiting" && c.traceCmd.app === c.app;
-  const failed = request.error || request.status >= 500;
   const flowCount = flowEvents(request).length;
   const dbCount = (request.calls || []).filter((call: Req) => call.kind !== "http").length;
   const firstTab = request.trace ? "trace" : flowCount > 0 ? "flow" : "request";
   const tab = c.tab || firstTab;
-  const tabs: [string, string][] = [["flow", flowCount > 0 ? "Flow " + flowCount : ""], ["trace", request.trace ? "Trace" : ""], ["request", "Request"], ["response", "Response"], ["logs", "Logs" + (request.logs && request.logs.length ? " " + request.logs.length : "")], ["calls", dbCount ? "Database " + dbCount : ""], ["values", request.error ? "Values at the error" + (request.values && request.values.length ? " " + request.values.length : "") : ""], ["stack", request.error ? "Stack" : ""]];
-  const back = () => c.setOpen(null);
+  const tabs: [string, string][] = [["flow", "Flow" + (flowCount > 0 ? " " + flowCount : "")], ["trace", "Trace"], ["request", "Request"], ["response", "Response"], ["logs", "Logs" + (request.logs && request.logs.length ? " " + request.logs.length : "")], ["calls", "Database" + (dbCount ? " " + dbCount : "")], ["values", request.error ? "Values at the error" + (request.values && request.values.length ? " " + request.values.length : "") : ""], ["stack", request.error ? "Stack" : ""]];
+  const back = () => c.leave();
   const id = request.id.split(".").pop();
-  const fact = (label: string, value: ReactNode) => <div><small className="muted">{label}</small>{value}</div>;
+  const r = resultOf(request);
+  const site = errorSite(request);
+  const names = (c.targets || []).map((t: Req) => t.name);
+  const headers = Object.entries(request.headers || {});
+  const bad = failed(request);
 
   let content: ReactNode;
   if (tab === "flow") content = <FlowView request={request} />;
-  else if (tab === "trace" && request.trace) content = <TraceView c={c} request={request} />;
+  else if (tab === "trace") content = request.trace ? <TraceView c={c} request={request} /> : <div className="empty">{NO_TRACE}</div>;
   else if (tab === "request") {
     const rows = (
       <div className="stack">
         <Line label={request.method} value={request.path + (request.query ? "?" + request.query : "")} />
-        {Object.entries(request.headers || {}).map(([name, value]) => <Line key={name} label={name} value={String(value)} />)}
+        {headers.map(([name, value]) => <Line key={name} label={name} value={String(value)} />)}
         <Line label="Authorization" value="Never stored" masked />
         <Line label="Cookie" value="Never stored" masked />
       </div>
@@ -340,48 +367,71 @@ export function RequestDetail({ c, request }: { c: C; request: Req }) {
     );
   }
 
+  const wrong = request.error
+    ? shortClass(request.error) + (site ? " in " + site.where + (site.line ? ", line " + site.line : "") : "") + (request.errorMessage ? ": " + request.errorMessage : "")
+    : bad ? "The server answered " + request.status + " without an exception that reached Lupa." : request.status >= 400 ? "Nothing crashed. The server refused it with " + request.status + "." : "Nothing went wrong. It finished in " + request.ms.toLocaleString() + " ms.";
+
   return (
-    <div className="rpage">
-      <div className="crumbs muted">
-        <span>{c.app}</span>{" › "}<button type="button" className="link" onClick={back}>Requests</button>{" › "}<b>{id}</b>
-      </div>
-      <div className="rhead">
-        <div><h1>{request.method + " " + request.path}</h1></div>
-        <div className="rnav">
-          <button type="button" className="small" disabled={!c.me.write || Boolean(waiting)} onClick={() => c.armTrace(request, "tree", null)}>Trace the next one like this</button>
-          <button type="button" className="small" disabled={!c.me.write} onClick={async () => {
-            try { c.setOpen(await api.send("/requests/pick", "POST", { id: request.id, picked: !request.picked })); c.setFailure(""); } catch (failure) { c.setFailure((failure as Error).message); }
-            await c.load();
-          }}>{request.picked ? "Unpick" : "Pick, keep it longer"}</button>
-          <button type="button" className="small" disabled={index <= 0} onClick={() => goTo(list[index - 1])}>Newer</button>
-          <button type="button" className="small" disabled={index < 0 || index >= list.length - 1} onClick={() => goTo(list[index + 1])}>Older</button>
-          <button type="button" className="small" onClick={back}>Back to requests</button>
+    <div className="rq">
+      <PageTitle title={request.method + " " + request.path} pill={<>This app only: <b>{c.app}</b></>} lead="One request, with what went wrong." />
+      <section className="rq-card" aria-label="This request">
+        <div className="rq-idrow">
+          <span className={"rq-mark " + r.tone} aria-hidden="true">{r.tone === "bad" ? "!" : ""}</span>
+          <b className="rq-id mono">{request.method + " " + request.path + (request.query ? "?" + request.query : "")}</b>
+          <span className={"rq-say " + r.tone}>{r.word + ", " + r.code}</span>
+          <span className="rq-right"><button type="button" onClick={back}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg>Back to requests</button></span>
         </div>
-      </div>
-      <div className="rstrip">
-        {fact("Status", <b className="mono">{String(request.status)}<Badge text={failed ? "ERR" : request.status >= 400 ? "WARN" : "OK"} tone={failed ? "err" : request.status >= 400 ? "warn" : "ok"} /></b>)}
-        {fact("Duration", <b className="mono">{request.ms.toLocaleString() + " ms"}</b>)}
-        {fact("Received", <b className="mono">{new Date(request.time).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}</b>)}
-        {fact("Request id", <b className="mono">{id}</b>)}
-        {fact("Instance", <b className="mono">{request.host}</b>)}
-        {fact("Kept until", <b className="mono">{request.picked ? "Until you unpick it" : dateTime(keptUntil(request, info))}</b>)}
-      </div>
-      <TraceBanner c={c} request={request} />
-      <WhatHappened c={c} request={request} />
-      {request.method && advanced() && <ReplayPanel c={c} request={request} />}
-      <section className="panel list">
-        {request.error && (
-          <div className="rerror">
-            <b>{shortClass(request.error) + ": " + (request.errorMessage || "")}</b>
-            <span className="muted">{"Thrown inside the application and not caught before the entry point, so the client got " + request.status + "."}</span>
-          </div>
-        )}
+        <dl className="rq-facts">
+          <Fact label="When"><span className="mono" title={new Date(request.time).toString()}>{since(request.time, Date.now(), true) + ", took " + request.ms.toLocaleString() + " ms"}</span></Fact>
+          <Fact label="What went wrong" tone={bad ? "bad" : undefined}><span className="mono">{wrong}</span></Fact>
+          <Fact label="Headers">{headers.length === 0 ? <span className="mono muted">None stored</span> : <span className="mono">{headers.map(([n, v]) => <span key={n} className="rq-hline">{n + ": " + String(v)}</span>)}</span>}</Fact>
+          <Fact label="Authorization"><span className="mono muted">Never stored</span></Fact>
+          <Fact label="Cookie"><span className="mono muted">Never stored</span></Fact>
+          <Fact label="Answer the client got"><span className="mono muted">{request.status + ", " + (request.responseBody ? request.responseBody.length.toLocaleString("en-GB") + " characters stored" : "size not stored")}</span></Fact>
+          <Fact label="Kept until"><span className="mono muted">{request.picked ? "Until you unpick it" : dateTime(keptUntil(request, info))}</span></Fact>
+        </dl>
+        {!request.requestBody && <p className="rq-p">No body was stored. Bodies are kept only when the application is started with lupa.capture.bodies=true (Spring Boot starter). Query values with a sensitive name are replaced by ***.</p>}
+        <div className="rq-bodies" aria-label="When the application turns bodies on">
+          <b>When the application turns bodies on</b>
+          {request.requestBody
+            ? (request.requestBody.length <= 160 && !request.requestBody.includes("\n")
+              ? <span className="mono">{"Body stored, masked: " + request.requestBody}{request.requestType && <small className="muted">{"   " + request.requestType}</small>}</span>
+              : <><span>{"Body stored, masked" + (request.requestType ? " (" + request.requestType + ")" : "") + ":"}</span><pre className="stackbox">{prettyBody(request.requestBody)}</pre></>)
+            : <span className="mono">Not stored for this request. Bodies are off unless the application turns them on (lupa.capture.bodies, off by default).</span>}
+        </div>
+        {names.length > 0 && <p className="rq-p">{"Sends to: " + names.join(", ") + ", from the list of test environments. A POST, PUT or DELETE is not sent unless the target is marked as having its own test data."}</p>}
+        <div className="rq-lastrow">
+          <span className="rq-p">Lupa leaves out passwords, cookies and keys when it stores a request.</span>
+          {site && site.className && site.line > 0 && (
+            <button type="button" disabled={!c.me.write} title={c.me.write ? undefined : "You can only look, so there are no Watch buttons."} onClick={() => c.watchLine(site.className as string, site.line)}>{"Watch line " + site.line}</button>
+          )}
+          <button type="button" onClick={() => c.setScreen("send")}>Send this request again</button>
+        </div>
+        {c.watchNote && <div className="rq-error" role="alert">{c.watchNote}</div>}
+        {!c.me.write && <div className="rq-look" role="status">{LOCK_ICON}<span><b>You can only look.</b>{" Watch line and Send again are off. " + LOOK_TEXT}</span></div>}
+      </section>
+      <section className="rq-card rq-inside" aria-label="More about this request">
+        <div className="rq-cardhead">
+          <h2 className="rq-h">Inside this request</h2>
+          <span className="rq-right rq-nav">
+            <button type="button" disabled={!c.me.write || Boolean(waiting)} onClick={() => c.armTrace(request, "tree", null)}>Trace the next one like this</button>
+            <button type="button" disabled={!c.me.write} onClick={async () => {
+              try { c.setOpen(await api.send("/requests/pick", "POST", { id: request.id, picked: !request.picked })); c.setFailure(""); } catch (failure) { c.setFailure((failure as Error).message); }
+              await c.load();
+            }}>{request.picked ? "Unpick" : "Pick, keep it longer"}</button>
+            <button type="button" disabled={index <= 0} onClick={() => goTo(list[index - 1])}>Newer</button>
+            <button type="button" disabled={index < 0 || index >= list.length - 1} onClick={() => goTo(list[index + 1])}>Older</button>
+          </span>
+        </div>
+        <TraceBanner c={c} request={request} />
+        <WhatHappened c={c} request={request} />
         <div className="rtabs">
           {tabs.filter(([, label]) => label).map(([key, label]) => (
             <button type="button" className="rtab" key={key} aria-selected={tab === key} onClick={() => c.setTab(key)}>{label}</button>
           ))}
         </div>
-        {content}
+        <div className="rq-tab">{content}</div>
+        <p className="rq-tabsnote">{TABS_NOTE}</p>
       </section>
     </div>
   );

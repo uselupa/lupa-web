@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { View } from "@lupa/core";
-import { fromHash, themeChoice, themeIsDark, themeLabel, toHash, type ThemeChoice } from "@lupa/core";
-import { api, mem, setToken, type AppInfo, type Me, type Probe } from "./lupa";
+import { fromHash, newestWatch, shortClass, themeChoice, toHash, type ThemeChoice } from "@lupa/core";
+import { api, mem, setToken, type AppInfo, type Me, type Method, type Probe } from "./lupa";
 import { SignIn } from "./SignIn";
-import { Logo } from "./Logo";
 import { ClassView } from "./ClassView";
 import { Home } from "./Home";
 import { Requests } from "./Requests";
@@ -11,7 +10,12 @@ import { AllWatches } from "./AllWatches";
 import { Connect } from "./Connect";
 import { Settings } from "./Settings";
 import { Drawer } from "./Drawer";
-import { Finder } from "./Finder";
+import { Rail } from "./Rail";
+import { FoldButton, Slim, useFold } from "./Fold";
+import { MenuPanel, PageFrame, TopBar, placeOf, type PlaceKey } from "./Shell";
+import { recentClasses } from "./recent";
+import { giveMethods } from "./describe";
+import { askFocusNow } from "./focus";
 import type { Shared } from "./shared";
 
 function applyTheme(choice: ThemeChoice) {
@@ -19,31 +23,70 @@ function applyTheme(choice: ThemeChoice) {
   else document.documentElement.dataset.theme = choice;
 }
 
+const NARROW = 1100;
+const CHOSEN = "lupa.app";
+const sameView = (a: View | null, b: View | null) => a !== null && b !== null && toHash(a) === toHash(b);
+
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= NARROW);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth <= NARROW);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return narrow;
+}
+
 export function App() {
   const [token, setTokenState] = useState<string | null>(() => { try { return sessionStorage.getItem("lupa.session"); } catch { return null; } });
   const [message, setMessage] = useState("");
   const [me, setMe] = useState<Me | null>(null);
   const [apps, setApps] = useState<AppInfo[]>([]);
+  const [serial, setSerial] = useState(0);
+  const [appsLoaded, setAppsLoaded] = useState(false);
+  const [runLabel, setRunLabel] = useState<string | null>(null);
   const [probes, setProbes] = useState<Probe[]>([]);
-  const [app, setApp] = useState("");
+  // The application the person chose. It is kept for this tab, so a reload does not go back to the first one, and it is not forgotten
+  // when the program is missing from one answer: `app` below is the chosen one while it is listed, else the first listed.
+  const [chosen, setChosen] = useState<string>(() => { try { return sessionStorage.getItem(CHOSEN) ?? ""; } catch { return ""; } });
+  const [probesLoaded, setProbesLoaded] = useState(false);
+  const [linkNote, setLinkNote] = useState("");
+  const looked = useRef("");
+  const setApp = useCallback((next: string) => {
+    setChosen(next);
+    try { sessionStorage.setItem(CHOSEN, next); } catch { /* stays for this page only */ }
+  }, []);
   const [view, setView] = useState<View>(() => fromHash(location.hash));
   const [status, setStatus] = useState("");
   const [drawer, setDrawer] = useState<null | "instances" | "history">(null);
-  const [choice, setChoice] = useState<ThemeChoice>(() => themeChoice(mem));
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
-
+  const [menu, setMenu] = useState(false);
+  const menuWas = useRef(false);
   useEffect(() => {
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = () => setSystemDark(query.matches);
-    query.addEventListener("change", on);
-    return () => query.removeEventListener("change", on);
-  }, []);
-  useEffect(() => applyTheme(choice), [choice]);
-  const dark = themeIsDark(choice, systemDark);
+    const parts = Array.from(document.querySelectorAll<HTMLElement>("main.view, .shellcrumbs, nav[aria-label='Watches and classes']"));
+    for (const el of parts) { if (menu) el.setAttribute("inert", ""); else if (menuWas.current) el.removeAttribute("inert"); }
+    if (menuWas.current && !menu) document.querySelector<HTMLElement>(".menubtn")?.focus();
+    menuWas.current = menu;
+  }, [menu, view]);
+  const [railOpen, setRailOpen] = useState(false);
+  const [from, setFrom] = useState<View | null>(null);
+  const [files, setFiles] = useState<Record<string, string>>({});
+  const [outline, setOutline] = useState<{ className: string; methods: Method[] } | null>(null);
+  const [activeLine, setActiveLine] = useState<number | null>(null);
+  const [railFolded, setRailFolded] = useFold("rail", false);
+  const narrow = useNarrow();
+  const shown = useRef<View>(view);
+
+  useEffect(() => applyTheme(themeChoice(mem)), []);
+
+  // Where the person came from, for the Back button.
+  useEffect(() => {
+    if (!sameView(shown.current, view)) { setFrom(shown.current); shown.current = view; }
+  }, [view]);
 
   const signOut = useCallback((text?: string) => {
     setToken(null); setTokenState(null); setMe(null); setMessage(text ?? "");
-    try { sessionStorage.removeItem("lupa.session"); } catch { /* nothing kept */ }
+    try { sessionStorage.removeItem("lupa.session"); sessionStorage.removeItem(CHOSEN); } catch { /* nothing kept */ }
+    setChosen("");
   }, []);
 
   const known = useRef<Set<string> | null>(null);
@@ -52,18 +95,19 @@ export function App() {
   const refresh = useCallback(async () => {
     try {
       const list = await api.get<AppInfo[]>("/apps");
-      setApps(list);
+      setApps(list); setAppsLoaded(true);
       const fresh = known.current ? list.filter((a) => !known.current!.has(a.app)) : [];
       known.current = new Set(list.map((a) => a.app));
       const joined = viewName.current === "connect" || viewName.current === "home" ? fresh[fresh.length - 1]?.app : undefined;
-      setApp((current) => joined ?? (list.some((a) => a.app === current) ? current : list[0]?.app ?? ""));
+      if (joined) setApp(joined);
       setProbes(await api.get<Probe[]>("/probes"));
+      setProbesLoaded(true);
       setStatus("");
     } catch (failure) {
       if ((failure as { status?: number }).status === 401) { signOut("Please sign in again."); return; }
       setStatus("Lost contact with the server: " + (failure as Error).message);
     }
-  }, [signOut]);
+  }, [signOut, setApp]);
 
   useEffect(() => {
     if (!token) return;
@@ -79,63 +123,158 @@ export function App() {
     return () => { live = false; clearInterval(timer); };
   }, [token, refresh, signOut]);
 
+  // The Menu and the narrow-screen rail are one step in the browser history each: Back closes them.
   useEffect(() => {
-    const on = () => setView(fromHash(location.hash));
+    const on = () => {
+      setView(fromHash(location.hash));
+      const layer = (history.state as { layer?: string } | null)?.layer;
+      setMenu(layer === "menu");
+      setRailOpen(layer === "rail");
+    };
     window.addEventListener("popstate", on);
     window.addEventListener("hashchange", on);
     return () => { window.removeEventListener("popstate", on); window.removeEventListener("hashchange", on); };
   }, []);
 
+  const openLayer = useCallback((layer: "menu" | "rail") => {
+    history.pushState({ layer }, "", location.href);
+    setMenu(layer === "menu"); setRailOpen(layer === "rail");
+  }, []);
+  const closeLayer = useCallback(() => {
+    if ((history.state as { layer?: string } | null)?.layer) history.back();
+    else { setMenu(false); setRailOpen(false); }
+  }, []);
+
   const go = useCallback((next: View) => {
     const hash = toHash(next);
-    if (location.hash !== hash) history.pushState(null, "", hash);
+    const inLayer = Boolean((history.state as { layer?: string } | null)?.layer);
+    if (inLayer) history.replaceState(null, "", hash);   // the layer's step is used up: choosing something leaves it
+    else if (location.hash !== hash) history.pushState(null, "", hash);
+    setMenu(false); setRailOpen(false); setDrawer(null); setSerial((n) => n + 1);
     setView(next);
   }, []);
 
+  const app = apps.some((a) => a.app === chosen) ? chosen : apps[0]?.app ?? "";
+
+  // A link to a watch opens the application that owns the watch, so the chip and the page agree. A link to a class that only another application has does the same.
+  const wanted = view.name === "class" ? view.watchId : null;
+  const wantedClass = view.name === "class" ? view.className : "";
+  useEffect(() => {
+    if (!me || !appsLoaded || !probesLoaded) return;
+    if (!wantedClass) { setLinkNote(""); return; }
+    if (wanted) {
+      const owner = probes.find((p) => p.id === wanted);
+      if (owner) { setLinkNote(""); if (owner.app !== app) setApp(owner.app); return; }
+      setLinkNote("There is no watch with the id " + wanted + " on this server. It may have been removed, or the link may be wrong. The class is shown without it.");
+      return;
+    }
+    setLinkNote("");
+    if (!app || probes.some((p) => p.app === app && p.class === wantedClass)) return;
+    const other = probes.find((p) => p.app !== app && p.class === wantedClass);
+    if (other) { setApp(other.app); return; }
+    const tried = app + "|" + wantedClass;
+    if (looked.current === tried) return;
+    looked.current = tried;
+    const has = async (name: string) => { try { const found = await api.get<{ found?: boolean }>("/source?app=" + encodeURIComponent(name) + "&class=" + encodeURIComponent(wantedClass)); return Boolean(found && found.found); } catch { return false; } };
+    let live = true;
+    (async () => {
+      if (await has(app)) return;
+      for (const a of apps) if (a.app !== app && await has(a.app)) { if (live) setApp(a.app); return; }
+    })();
+    return () => { live = false; };
+  }, [me, appsLoaded, probesLoaded, wanted, wantedClass, probes, apps, app, setApp]);
+
   if (!token || !me) return <SignIn message={message} onToken={(value) => { setMessage(""); setTokenState(value); }} />;
 
-  const current = apps.find((a) => a.app === app);
-  const online = current ? current.agents.filter((a) => a.online).length : 0;
-  const label = themeLabel(dark);
-  const shared: Shared = { app, me, probes, apps, go, setStatus, refresh };
+  // app is "" only while no program is connected; hasApp says so, so a page never prints an empty name.
+  const hasApp = apps.length > 0 && app !== "";
+  const shared: Shared = { app: hasApp ? app : "", hasApp, setApp, me, probes, apps, go, setStatus, refresh };
+  const fileOf = (className: string) => files[className] ?? shortClass(className);
+  const label = (v: View): string => v.name === "home" ? "Home" : v.name === "class" ? fileOf(v.className) : v.name === "all" ? "All watches" : v.name === "requests" ? "Requests" : v.name === "connect" ? "Apps and connect" : "Settings";
+  const here = view.name === "class" && runLabel ? runLabel : label(view);
+  const backLabel = railOpen ? (view.name === "class" ? "the code" : here) : menu ? here : view.name === "home" ? null : from && !sameView(from, view) ? label(from) : "Home";
+  const onBack = () => {
+    if (menu || railOpen) closeLayer();
+    else go(from && !sameView(from, view) ? from : { name: "home" });
+  };
+
+  const openClass = (className: string, watchId: string | null) => go({ name: "class", className, watchId });
+  const place = (key: PlaceKey) => {
+    if (key === "history") { setMenu(false); if ((history.state as { layer?: string } | null)?.layer) history.back(); setDrawer("history"); return; }
+    if (key === "workspace") {
+      const last = recentClasses(app, probes, me.name)[0];
+      go(last && app ? { name: "class", className: last, watchId: newestWatch(probes, app, last, me.name) } : { name: "home" });
+      return;
+    }
+    go({ name: key === "all" ? "all" : key === "apps" ? "connect" : key });
+  };
+  const hasRail = view.name === "home" || view.name === "class";
+  const currentClass = view.name === "class" ? view.className : undefined;
+  const methods = outline && outline.className === currentClass ? outline.methods : undefined;
+
+  const rail = hasRail && (
+    railFolded && !narrow ? <Slim which="rail" label="Classes and watches" onOpen={() => setRailFolded(false)} /> :
+    narrow && !railOpen ? null : (
+      <Rail app={app} me={me} probes={probes} className={currentClass} methods={methods} watchId={view.name === "class" ? view.watchId : null} activeLine={view.name === "class" ? activeLine : null}
+        drawer={narrow} onOpen={openClass} onAll={() => go({ name: "all" })}
+        onMethod={(className, method) => { askFocusNow(className, method.line); if (className !== currentClass) openClass(className, null); else if (railOpen) closeLayer(); }}
+        fold={narrow ? undefined : <FoldButton which="rail" label="Classes and watches" onFold={() => setRailFolded(true)} />} />
+    )
+  );
+
+  const pageName = label(view);
+  const frame = (child: ReactNode) => <PageFrame current={placeOf(view)} app={app} page={pageName} onPlace={place} onHome={() => go({ name: "home" })}>{child}</PageFrame>;
 
   return (
     <div className="app">
-      <header className="top">
-        <a className="brand" href="#/" aria-label="Lupa, home"><Logo /></a>
-        <select aria-label="Application" value={app} onChange={(e) => { setApp(e.target.value); go({ name: "home" }); }}>
-          {apps.map((a) => <option key={a.app} value={a.app}>{a.app}</option>)}
-        </select>
-        <button type="button" className="small" title="Connect another application" onClick={() => go({ name: "connect" })}>+ Connect</button>
-        <button type="button" className="small" title="Requests this application has served" onClick={() => go({ name: "requests" })}>Requests</button>
-        <button type="button" className={"health" + (online === 0 ? " down" : "")} onClick={() => setDrawer("instances")}>
-          {online === 0 ? "no program connected" : online + (online === 1 ? " program connected" : " programs connected")}
-        </button>
-        {view.name !== "home" && view.name !== "settings" && <Finder {...shared} />}
-        <span className="who">{me.write ? me.name : me.name + " (can look, cannot change)"}</span>
-        <button type="button" id="theme" className="small" title={label} aria-label={label} onClick={() => { const next = dark ? "light" : "dark"; mem.set("lupa.theme", next); setChoice(next); }}>{dark ? "Light" : "Dark"}</button>
-        <button type="button" className="small" title="People and what is hidden" onClick={() => go({ name: "settings" })}>Settings</button>
-        <button type="button" className="iconbtn" aria-label="Instances and history" onClick={() => setDrawer("instances")}>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M12 4v12" /></svg>
-        </button>
-      </header>
-      {drawer && <Drawer {...shared} tab={drawer} onTab={setDrawer} onClose={() => setDrawer(null)} onSignOut={() => { setDrawer(null); signOut(); }}
-        who={me.write ? me.name : me.name + " (can look, cannot change)"} />}
-      <p className="problem bar" role="status" aria-live="polite">{status}</p>
-      <div className="view">
+      <TopBar shared={shared} apps={apps} me={me} view={view} backLabel={backLabel} onBack={onBack}
+        onPickApp={(next) => { setApp(next); go({ name: "home" }); }}
+        menuOpen={menu} onMenu={() => (menu ? closeLayer() : openLayer("menu"))}
+        rail={narrow && hasRail ? { open: railOpen, onToggle: () => (railOpen ? closeLayer() : openLayer("rail")) } : null} narrow={narrow} />
+      {menu && <MenuPanel app={app} me={me} current={placeOf(view)} from={here} onPlace={place} onClose={closeLayer} onSignOut={() => { setMenu(false); signOut(); }} />}
+      {railOpen && <RailLayer from={here} onClose={closeLayer} />}
+      {drawer && <Drawer {...shared} tab={drawer} onTab={setDrawer} onClose={() => setDrawer(null)} onSignOut={() => { setDrawer(null); signOut(); }} who={me.name} />}
+      <p className="problem bar" role="status" aria-live="polite">{status || linkNote}</p>
+      <main className="view" aria-label={pageName}>
         {view.name === "class" ? (
-          <ClassView key={app + "/" + view.className} app={app} className={view.className} watchId={view.watchId} me={me} probes={probes} apps={apps}
-            onOpen={(className, watchId) => go({ name: "class", className, watchId })}
-            onChanged={refresh} onStatus={setStatus} onAll={() => go({ name: "all" })} />
+          <div className="cls">
+            {rail}
+            <ClassView key={app + "/" + view.className} app={app} className={view.className} watchId={view.watchId} me={me} probes={probes} apps={apps}
+              onOpen={openClass}
+              onChanged={refresh} onStatus={setStatus} onAll={() => go({ name: "all" })}
+              onInfo={(className, info) => {
+                if (info.file) setFiles((cur) => (cur[className] === info.file ? cur : { ...cur, [className]: info.file as string }));
+                if (info.methods) { giveMethods(app, className, info.methods); setOutline((cur) => (cur && cur.className === className && cur.methods === info.methods ? cur : { className, methods: info.methods as Method[] })); }
+              }}
+              onBackLabel={setRunLabel} onLine={setActiveLine} onGoHome={() => go({ name: "home" })} />
+          </div>
         ) : view.name === "home" ? (
-          <Home app={app} probes={probes} me={me} onOpen={(className, watchId) => go({ name: "class", className, watchId })}
-            onAll={() => go({ name: "all" })} onRequests={() => go({ name: "requests" })}
-            onStop={async (p) => { try { await api.send("/probes/" + encodeURIComponent(p.id), "DELETE"); } catch (f) { setStatus("Could not stop it: " + (f as Error).message); } await refresh(); }} />
-        ) : view.name === "requests" ? <Requests {...shared} />
-          : view.name === "all" ? <AllWatches {...shared} />
-          : view.name === "connect" ? <Connect {...shared} />
-          : <Settings {...shared} />}
-      </div>
+          <div className="cls homewrap">
+            {rail}
+            <Home loaded={appsLoaded} shared={shared} app={app} probes={probes} me={me} onOpen={openClass}
+              onAll={() => go({ name: "all" })} onRequests={() => go({ name: "requests" })}
+              onStop={async (p) => { try { await api.send("/probes/" + encodeURIComponent(p.id), "DELETE"); } catch (f) { setStatus("Could not stop it: " + (f as Error).message); } await refresh(); }} />
+          </div>
+        ) : view.name === "requests" ? frame(<Requests key={serial} {...shared} />)
+          : view.name === "all" ? frame(<AllWatches {...shared} />)
+          : view.name === "connect" ? frame(<Connect {...shared} />)
+          : frame(<Settings {...shared} />)}
+      </main>
     </div>
+  );
+}
+
+/** Narrow screens: the dim layer behind the rail drawer, with the note that says how to leave it. */
+function RailLayer({ from, onClose }: { from: string; onClose(): void }) {
+  useEffect(() => {
+    const on = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); } };
+    document.addEventListener("keydown", on, true);
+    return () => document.removeEventListener("keydown", on, true);
+  }, [onClose]);
+  return (
+    <>
+      <div className="menuscrim" onClick={onClose} />
+      <div className="raillayernote" role="note"><b>Esc or Back closes this list.</b>{" You are back at " + from + ", with nothing lost."}</div>
+    </>
   );
 }

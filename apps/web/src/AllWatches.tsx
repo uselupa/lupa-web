@@ -1,36 +1,93 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Probe } from "@lupa/core";
-import { kind, plural, state, timeLeft, title } from "@lupa/core";
+import { plural, state } from "@lupa/core";
 import { api } from "./lupa";
 import type { Shared } from "./shared";
+import { PageTitle } from "./Shell";
+import { NoProgram, hasApp } from "./RequestsParts";
+import { watchTitle } from "./Rail";
+import { ago, bare, describeClass, knownMethods, spelled, stopsIn } from "./describe";
 
-interface Filters { whose: "mine" | "everyone"; state: string; cls: string; by: string; search: string; shown: number }
-type Field = "whose" | "state" | "cls" | "by";
+interface Kept { whose: "mine" | "everyone"; search: string; shown: number; done: boolean }
 
-// Kept while the page is open, so coming back to this screen shows the same filters.
-let kept: Filters = { whose: "everyone", state: "", cls: "", by: "", search: "", shown: 40 };
+// Kept while the page is open, so coming back to this screen shows the same choices.
+let kept: Kept = { whose: "everyone", search: "", shown: 40, done: false };
 
-const STATES: [string, string][] = [["capturing", "Capturing"], ["ready", "Ready"], ["waiting", "Waiting"], ["problem", "Problem"], ["finished", "Finished"]];
 const watches = (n: number) => plural(n, "watch").replace("watchs", "watches");
-const people = (n: number) => plural(n, "person").replace("persons", "people");
+type Row = Probe & { when?: string; ttl?: number; createdAt?: string };
+type Group = "got" | "waiting" | "bad" | "done";
 
-export function AllWatches({ app, me, probes, go, setStatus, refresh }: Shared) {
-  const [f, setF] = useState<Filters>(kept);
+/** Which group of the page a watch belongs to: what it is doing now. */
+function groupOf(p: Probe): Group {
+  const s = state(p);
+  if (s.key === "finished") return "done";
+  if (s.key === "problem" && s.done) return "bad";
+  if (s.key === "capturing") return "got";
+  return "waiting";
+}
+
+const LOCK = <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2" /><path d="M7 9V6a3 3 0 0 1 6 0v3" /></svg>;
+const TICK = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.2 3.2L15 6.8" /></svg>;
+
+/** When the newest value of each watch came in, asked once for each change in the number of captures. */
+function useNewest(app: string, list: Probe[]): Record<string, string> {
+  const [seen, setSeen] = useState<Record<string, { hits: number; time: string }>>({});
+  const wanted = list.filter((p) => p.hits > 0 && seen[p.id]?.hits !== p.hits);
+  const signature = wanted.map((p) => p.id + ":" + p.hits).join(",");
+  useEffect(() => {
+    let live = true;
+    for (const p of wanted) {
+      api.get<{ time: string }[]>("/events?limit=1&app=" + encodeURIComponent(app) + "&probe=" + encodeURIComponent(p.id))
+        .then((rows) => { if (live && rows[0]?.time) setSeen((cur) => ({ ...cur, [p.id]: { hits: p.hits, time: rows[0].time } })); })
+        .catch(() => { /* the sentence just has no "newest" part */ });
+    }
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app, signature]);
+  const out: Record<string, string> = {};
+  for (const id of Object.keys(seen)) out[id] = seen[id].time;
+  return out;
+}
+
+const clockOf = (iso: string): string => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }); };
+
+/** The Open button names the class without its package: "Open Item" for demo.Hard$Item. */
+const classWord = (name: string): string => bare(name).split("$").pop() ?? name;
+
+export function AllWatches(props: Shared & { hasApp?: boolean }) {
+  const { app, me, probes, go, setStatus, refresh } = props;
+  const [f, setF] = useState<Kept>(kept);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [stopping, setStopping] = useState(false);
-  const change = (patch: Partial<Filters>) => setF((old) => { kept = { ...old, ...patch }; return kept; });
+  const [, redraw] = useState(0);
+  const change = (patch: Partial<Kept>) => setF((old) => { kept = { ...old, ...patch }; return kept; });
   const mine = (p: Probe) => p.createdBy === me.name;
 
   const total = useMemo(() => probes.filter((p) => p.app === app), [probes, app]);
   const matching = useMemo(() => {
     const wanted = f.search.trim().toLowerCase();
     return total
-      .filter((p) => (f.whose === "everyone" || mine(p)) && (!f.state || state(p).key === f.state)
-        && (!f.cls || p.class === f.cls) && (!f.by || p.createdBy === f.by)
-        && (!wanted || (title(p) + " " + p.class + " " + p.createdBy + " " + p.line).toLowerCase().includes(wanted)))
-      .sort((a, b) => (state(a).done ? 1 : 0) - (state(b).done ? 1 : 0) || b.hits - a.hits || parseInt(b.id.slice(1), 10) - parseInt(a.id.slice(1), 10));
+      .filter((p) => (f.whose === "everyone" || mine(p))
+        && (!wanted || (bare(p.class) + " " + p.class + " " + (p.createdBy ?? "") + " " + p.line + " " + ((p as Row).when ?? "")).toLowerCase().includes(wanted)))
+      // inside a group: yours first, then person by person, then the newest
+      .sort((a, b) => (mine(b) ? 1 : 0) - (mine(a) ? 1 : 0) || String(a.createdBy ?? "").localeCompare(String(b.createdBy ?? "")) || parseInt(b.id.slice(1), 10) - parseInt(a.id.slice(1), 10));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [total, f.whose, f.state, f.cls, f.by, f.search, me.name]);
+  }, [total, f.whose, f.search, me.name]);
+
+  const byGroup = (g: Group) => matching.filter((p) => groupOf(p) === g);
+  const got = byGroup("got"), waiting = byGroup("waiting"), bad = byGroup("bad"), done = byGroup("done");
+  const live = got.length + waiting.length;
+  const newest = useNewest(app, got);
+
+  // Methods are asked once per class, so a line can be named "Line 49 in tryCatch".
+  const classes = useMemo(() => [...new Set(matching.map((p) => p.class))], [matching]);
+  useEffect(() => {
+    let alive = true;
+    for (const c of classes) if (knownMethods(app, c) === undefined) describeClass(app, c).then(() => { if (alive) redraw((n) => n + 1); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app, classes.join(",")]);
+  useEffect(() => { const t = setInterval(() => redraw((n) => n + 1), 5000); return () => clearInterval(t); }, []);
 
   // A watch that no longer matches (or is gone) is no longer picked.
   useEffect(() => {
@@ -41,119 +98,163 @@ export function AllWatches({ app, me, probes, go, setStatus, refresh }: Shared) 
     });
   }, [matching]);
 
-  const option = (field: Field, value: string, label: string, count: number) => (
-    <button type="button" className="frow" key={field + "|" + value} aria-pressed={f[field] === value}
-      onClick={() => change({ [field]: f[field] === value && field !== "whose" ? "" : value, shown: 40 } as Partial<Filters>)}>
-      <span className="grow">{label}</span><em>{count.toLocaleString()}</em>
-    </button>
-  );
-  const top = (pick: (p: Probe) => string) => {
-    const counts = new Map<string, number>();
-    for (const p of total) counts.set(pick(p), (counts.get(pick(p)) || 0) + 1);
-    return [...counts].sort((a, b) => b[1] - a[1]);
-  };
-  const classes = top((p) => p.class), names = top((p) => p.createdBy ?? "");
-  const capturing = (list: Probe[]) => list.filter((p) => state(p).key === "capturing").length;
-
-  async function stop(p: Probe) {
-    try { await api.send("/probes/" + encodeURIComponent(p.id), "DELETE"); setPicked((old) => { const n = new Set(old); n.delete(p.id); return n; }); }
-    catch (failure) { setStatus("Could not stop it: " + (failure as Error).message); }
-    await refresh();
-  }
-
-  const shown = matching.slice(0, f.shown);
   const chosen = matching.filter((p) => picked.has(p.id));
-  const groups = new Map<string, Probe[]>();
-  for (const p of shown) { if (!groups.has(p.class)) groups.set(p.class, []); groups.get(p.class)!.push(p); }
+  const toggle = (p: Probe, on: boolean) => setPicked((old) => { const n = new Set(old); if (on) n.add(p.id); else n.delete(p.id); return n; });
 
   async function stopChosen() {
     setStopping(true);
-    for (const p of chosen) { try { await api.send("/probes/" + encodeURIComponent(p.id), "DELETE"); } catch { /* the list shows what is left */ } }
+    let failed = 0;
+    for (const p of chosen) { try { await api.send("/probes/" + encodeURIComponent(p.id), "DELETE"); } catch { failed++; } }
     setPicked(new Set());
     setStopping(false);
-    refresh();
+    if (failed > 0) setStatus("Could not stop " + plural(failed, "watch").replace("watchs", "watches") + ".");
+    await refresh();
   }
 
-  const header = (
-    <div className="arow head">
-      <span /><span>Watch</span><span>State</span><span>Started by</span><span>Captured</span><span>Stops in</span><span />
+  async function remove(p: Probe) {
+    try { await api.send("/probes/" + encodeURIComponent(p.id), "DELETE"); toggle(p, false); }
+    catch (failure) { setStatus("Could not remove it: " + (failure as Error).message); }
+    await refresh();
+  }
+
+  async function again(p: Row) {
+    try {
+      const body: Record<string, unknown> = p.kind === "exception" ? { kind: "exception" } : { kind: "line", line: p.line, ...(p.endLine > p.line ? { endLine: p.endLine } : {}), expr: [] };
+      if (p.when) body.when = p.when;
+      body.app = app; body.class = p.class;
+      const made = await api.send<{ id?: string }>("/probes", "POST", body);
+      setStatus("");
+      await refresh();
+      if (made?.id) go({ name: "class", className: p.class, watchId: made.id });
+    } catch (failure) { setStatus("Not started: " + (failure as Error).message); }
+  }
+
+  const open = (p: Probe) => go({ name: "class", className: p.class, watchId: p.id });
+  const title = (p: Probe) => watchTitle(p, knownMethods(app, p.class));
+  const detail = (p: Row): string => {
+    const where = p.endLine > p.line ? "lines " + p.line + " to " + p.endLine : "";
+    return p.class + (where && p.kind !== "exception" ? ", " + where : "") + (p.when ? ", only when " + p.when : "");
+  };
+
+  const dot = (g: Group) => g === "bad" ? <span className="aw-dot bad" aria-hidden="true">!</span> : g === "done" ? <span className="aw-dot done" aria-hidden="true" /> : <span className={"aw-dot " + (g === "got" ? "got" : "wait")} aria-hidden="true" />;
+
+  const box = (p: Probe) => (
+    <label className="aw-pick">
+      <input type="checkbox" checked={picked.has(p.id)} disabled={!me.write} aria-label={"Select " + title(p)}
+        title={me.write ? undefined : "You can only look, so Stop is off."} onChange={(e) => toggle(p, e.target.checked)} />
+      <span className="aw-box" aria-hidden="true">{TICK}</span>
+    </label>
+  );
+
+  const row = (p: Row, g: Group, did: ReactNode, action: ReactNode, below?: ReactNode, end?: ReactNode) => (
+    <div className={"aw-row" + (g === "bad" ? " failed" : "") + (g === "done" ? " done" : "")} key={p.id}>
+      {g === "done" ? <span /> : box(p)}
+      <span className="aw-what">
+        <span className="aw-dotcell">{dot(g)}</span>
+        <span><b>{title(p)}</b><span className="aw-sub mono">{detail(p)}</span></span>
+      </span>
+      <span className="aw-did">{did}</span>
+      <span className="aw-by">{p.createdBy}</span>
+      <span className="aw-end">{end}</span>
+      <span className="aw-act">{action}</span>
+      {below && <span className="aw-below">{below}</span>}
     </div>
   );
 
-  return (
-    <div className="all">
-      <aside className="panel filters">
-        <h4>Whose</h4>
-        {option("whose", "mine", "Mine", total.filter(mine).length)}
-        {option("whose", "everyone", "Everyone", total.length)}
-        <h4>State</h4>
-        {STATES.map(([key, label]) => option("state", key, label, total.filter((p) => state(p).key === key).length))}
-        <h4>Class</h4>
-        {classes.slice(0, 6).map(([name, count]) => option("cls", name, name, count))}
-        {classes.length > 6 && <h4>{plural(classes.length, "class").replace("classs", "classes") + ": use the search"}</h4>}
-        <h4>Started by</h4>
-        {names.slice(0, 6).map(([name, count]) => option("by", name, name, count))}
-        {names.length > 6 && <h4>{names.length + " people: use the search"}</h4>}
-      </aside>
+  const openBtn = (p: Probe, label = "Open in code") => <button type="button" onClick={() => open(p)}>{label}</button>;
+  const head = (
+    <div className="aw-head" aria-hidden="true"><span /><span>Watch</span><span>What it did</span><span>Started by</span><span>Stops in</span><span /></div>
+  );
+  const group = (key: Group, name: string, note: string, list: Probe[], render: (p: Row) => ReactNode, limit?: number) => (
+    list.length === 0 ? null : (
+      <section className={"aw-group g-" + key} aria-label={name} key={key}>
+        <div className="aw-gt"><b>{name}</b><span>{note}</span></div>
+        {(limit ? list.slice(0, limit) : list).map((p) => render(p as Row))}
+        {limit && list.length > limit && (
+          <div className="aw-more"><span>{"Showing " + limit + " of " + list.length.toLocaleString("en-GB")}</span><button type="button" onClick={() => change({ shown: f.shown + 40 })}>Show the next 40</button></div>
+        )}
+      </section>
+    )
+  );
 
-      <section className="panel list">
-        <div className="head">
-          <h1>{"All watches in " + app}</h1>
-          <span>{watches(total.length) + ", " + capturing(total) + " capturing now"}</span>
+  const whoseWord = f.whose === "mine" ? "Your watches" : "Everyone's watches";
+  const summary = f.done
+    ? "Showing only the finished watches. Hide them to see the " + live + " collecting" + (bad.length ? " and the " + bad.length + " that could not start" : "") + "."
+    : whoseWord + " in " + app + ": " + (live === 0 ? "none collecting" : live + " collecting") + (bad.length ? ", " + bad.length + " could not start" : "") + ".";
+  const neverRan = done.filter((p) => p.hits === 0).length;
+  const doneNote = neverRan === 0 ? "Stopped, expired, or finished collecting." : neverRan === 1 ? "One of them never ran a line." : (spelled(neverRan)[0].toUpperCase() + spelled(neverRan).slice(1)) + " of them never ran a line.";
+  const nothing = matching.length === 0;
+
+  const doneRow = (p: Row) => {
+    const secs = p.createdAt ? Math.max(1, Math.round((new Date(p.expiresAt).getTime() - new Date(p.createdAt).getTime()) / 1000)) : 0;
+    const lasted = secs === 0 ? "" : secs < 90 ? plural(secs, "second") : plural(Math.round(secs / 60), "minute");
+    const limit = p.ended === "limit";
+    const said = p.hits === 0 ? "Never ran" + (lasted ? " in " + lasted : "") : limit ? "Collected " + p.hits.toLocaleString("en-GB") + " " + (p.hits === 1 ? "run" : "runs") + ", as asked" : "Time ran out after " + plural(p.hits, "run");
+    const why = p.hits === 0
+      ? (p.when ? "Nothing reached the line while the condition " + p.when + " was true. " : "Nothing ran through it while it was on. ") + "Try again, or watch the whole method. There are no runs to open."
+      : limit
+        ? "Watch again starts a new watch on " + (p.endLine > p.line ? "lines " + p.line + " to " + p.endLine : "line " + p.line) + " with its own runs. The " + p.hits.toLocaleString("en-GB") + " runs stay under this finished watch until you remove it. Lupa keeps only the newest events, up to the limit set when the server started."
+        : "The watch ended" + (lasted ? " after " + lasted : "") + " with " + plural(p.hits, "run") + ". Open them, or watch again to wait longer.";
+    return row(p, "done", said, (
+      <>
+        <button type="button" disabled={!me.write} onClick={() => again(p)}>Watch again</button>
+        {p.hits > 0 && openBtn(p)}
+        <button type="button" disabled={!me.write} onClick={() => remove(p)}>Remove</button>
+      </>
+    ), <span className={p.hits === 0 ? "aw-why bad" : "aw-why"}>{why}</span>, "ended " + clockOf(p.expiresAt));
+  };
+
+  if (!hasApp(props)) return <NoProgram title="All watches" lead="What is being watched right now, grouped by what each one is doing." what="watches" go={go} kept={probes.length} />;
+  return (
+    <div className="aw">
+      <PageTitle title="All watches" pill={<>This app only: <b>{app}</b></>} lead={"What is being watched in " + app + " right now, grouped by what each one is doing."} />
+      <section className="aw-card" aria-label="Watches">
+        {!me.write && <div className="aw-look" role="status">{LOCK}<span><b>You can only look.</b> You can open any watch and read its values.</span></div>}
+        <div className="aw-tools">
+          <div className="aw-seg" role="group" aria-label="Whose watches">
+            <button type="button" aria-pressed={f.whose === "mine"} onClick={() => change({ whose: "mine", shown: 40 })}>Mine</button>
+            <button type="button" aria-pressed={f.whose === "everyone"} onClick={() => change({ whose: "everyone", shown: 40 })}>Everyone</button>
+          </div>
+          <span className="aw-summary">{summary + " A line can have only one watch of yours."}</span>
+          {total.length > 8 && <input type="search" className="aw-search" placeholder="Search by class, line or person" aria-label="Search watches" value={f.search} onChange={(e) => change({ search: e.target.value, shown: 40 })} />}
         </div>
-        <div className="tools">
-          <input type="search" placeholder="Search by class, method, line or person" aria-label="Search watches" value={f.search}
-            onChange={(e) => change({ search: e.target.value, shown: 40 })} />
-        </div>
-        <div className="stack" id="all-list">
-          {picked.size > 0 && (
-            <div className="selbar">
-              <b>{chosen.length + " selected"}</b>
-              <span>{chosen.filter(mine).length + " are yours"}</span>
-              <button type="button" className="small" onClick={() => setPicked(new Set())}>Clear</button>
-              <button type="button" className="primary small" disabled={!me.write || stopping} onClick={stopChosen}>{"Stop " + chosen.length}</button>
-            </div>
-          )}
-          {matching.length === 0 ? <div className="empty">No watch matches. Clear a filter on the left, or search for something else.</div> : (
-            <>
-              {[...groups].map(([name, members]) => {
-                const allOf = matching.filter((p) => p.class === name);
-                return (
-                  <Fragment key={name}>
-                    <div className="grp">
-                      <b>{name}</b>
-                      <span>{watches(allOf.length) + ", " + capturing(allOf) + " capturing, " + people(new Set(allOf.map((p) => p.createdBy)).size)}</span>
-                      <button type="button" onClick={() => go({ name: "class", className: name, watchId: null })}>Open the class</button>
-                    </div>
-                    {header}
-                    {members.map((p) => {
-                      const where = state(p);
-                      return (
-                        <div className="arow" key={p.id}>
-                          <input type="checkbox" checked={picked.has(p.id)} aria-label={"Select " + title(p)}
-                            onChange={(e) => setPicked((old) => { const n = new Set(old); if (e.target.checked) n.add(p.id); else n.delete(p.id); return n; })} />
-                          <span className="t" onClick={() => go({ name: "class", className: p.class, watchId: p.id })}>
-                            {title(p)}
-                            {(where.say || where.done) && <small className={where.key === "problem" ? "bad" : undefined}>{where.text}</small>}
-                          </span>
-                          <span className="st"><i className={"dot " + (where.done ? "off" : where.key === "problem" ? "err" : where.key === "waiting" ? "mth" : kind(p))} />{where.word}</span>
-                          <span className={mine(p) ? "mine" : undefined}>{p.createdBy}</span>
-                          <span className="mono">{p.hits.toLocaleString()}</span>
-                          <span className="muted">{where.done ? "stopped" : timeLeft(p)}</span>
-                          <button type="button" className="small" disabled={!me.write} onClick={() => stop(p)}>{where.done ? "Remove" : "Stop"}</button>
-                        </div>
-                      );
-                    })}
-                  </Fragment>
-                );
-              })}
-              <div className="foot">
-                <span>{"Showing " + shown.length + " of " + matching.length.toLocaleString()}</span>
-                {matching.length > shown.length && <button type="button" onClick={() => change({ shown: f.shown + 40 })}>Show the next 40</button>}
+        {nothing && !f.done ? (
+          <div className="aw-empty">{total.length === 0 ? "Nobody is watching anything in " + app + " yet. Open a class and click a line to start a watch." : f.search.trim() ? "No watch matches. Clear the search, or search for something else." : "You have no watches in " + app + ". Choose Everyone to see the others."}</div>
+        ) : !f.done ? (
+          <>
+            {(got.length + waiting.length + bad.length) > 0 && head}
+            {group("got", "Got values", "Open one to see its runs next to the code.", got, (p) => row(p, "got",
+              p.kind === "exception" ? plural(p.hits, "error") + " caught" + (newest[p.id] ? ", newest " + ago(newest[p.id]) : "") : plural(p.hits, "run") + (newest[p.id] ? ", newest " + ago(newest[p.id]) : ""),
+              openBtn(p), undefined, stopsIn(p.expiresAt)), f.shown)}
+            {group("waiting", "Waiting for your code to run", "Use the application so this code runs. The values appear here by themselves.", waiting, (p) => {
+              const s = state(p);
+              return row(p, "waiting", s.key === "problem" ? s.word : "Nothing has run yet", openBtn(p), s.key === "problem" ? <span className="aw-why bad">{s.text}</span> : undefined, stopsIn(p.expiresAt));
+            })}
+            {group("bad", "Could not start", "Lupa could not put the watch in the app.", bad, (p) => row(p, "bad", "Nothing happened", openBtn(p, "Open " + classWord(p.class)), <span className="aw-why bad">{state(p).text}</span>))}
+            {me.write && picked.size > 0 && (
+              <div className="aw-sel" role="status">
+                <b>{chosen.length + " selected"}</b>
+                <button type="button" className="primary" disabled={stopping} onClick={stopChosen}>{"Stop " + chosen.length + " selected"}</button>
+                <span>Stopping takes the watch out of the live app at once. Your app keeps running and is not restarted. A watch of another person stops too; they are not told, it is only in History.</span>
+                <button type="button" className="aw-clear" onClick={() => setPicked(new Set())}>Clear</button>
               </div>
-            </>
-          )}
-        </div>
+            )}
+            {!me.write && (got.length + waiting.length + bad.length) > 0 && (
+              <div className="aw-sel look"><button type="button" className="dashed" disabled>Stop selected</button><span>You can only look, so Stop and Remove are off. Ask an administrator for the role Can look and change watches.</span></div>
+            )}
+            {done.length > 0 && (
+              <div className="aw-donebar"><span className="aw-dot done" aria-hidden="true" /><b>{"Done (" + done.length + ")"}</b><span>{doneNote}</span><button type="button" aria-expanded="false" onClick={() => change({ done: true })}>Show</button></div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="aw-gt done"><b>{"Done (" + done.length + ")"}</b><span>Stopped, expired, or finished collecting.</span></div>
+            {done.length === 0 && <div className="aw-empty">Nothing has finished yet.</div>}
+            <section className="aw-group g-done" aria-label="Done">{done.map((p) => doneRow(p as Row))}</section>
+            {!me.write && <div className="aw-sel look"><button type="button" className="dashed" disabled>Stop selected</button><span>You can only look, so Stop and Remove are off. Ask an administrator for the role Can look and change watches.</span></div>}
+            <div className="aw-hide"><button type="button" aria-expanded="true" onClick={() => change({ done: false })}>Hide done</button></div>
+          </>
+        )}
       </section>
     </div>
   );

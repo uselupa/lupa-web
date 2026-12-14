@@ -1,94 +1,124 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { api } from "./lupa";
 import type { Shared } from "./shared";
-import { Dline } from "./DrawerLine";
+import { PageFrame, PageTitle, type PlaceKey } from "./Shell";
 
-interface Agent { online: boolean; agent?: string; host?: string; pid?: number; commit?: string }
 interface AuditRow { time: string; user: string; action: string; detail: string }
 
 const words: Record<string, string> = {
   "probe.create": "started watching", "probe.delete": "stopped watching", "events.read": "looked at captured values",
-  "account.create": "added a person", "account.delete": "removed a person", "masking.update": "changed what is hidden"
+  "account.create": "added a person", "account.delete": "removed a person", "masking.update": "changed what is hidden",
+  "account.password": "changed a password", "app.connect": "connected a program", "app.disconnect": "disconnected a program"
 };
-const clock = (iso: string) => { const date = new Date(iso); return isNaN(date.getTime()) ? String(iso || "") : date.toLocaleTimeString([], { hour12: false }); };
 
-/** Instances and History. `tab` is the open tab; `onClose` closes it; `onSignOut` signs out (the drawer foot has the button). */
-export function Drawer(props: Shared & { tab: "instances" | "history"; onTab(tab: "instances" | "history"): void; onClose(): void; onSignOut(): void; who: string }) {
-  const { tab, onTab, onClose, onSignOut, who, apps, go, setStatus, refresh } = props;
+/** What each filter shows. "Settings" is what changes how Lupa is set up: names, people, programs, request storage. */
+const FILTERS = [
+  ["all", "Everything", () => true],
+  ["watches", "Started and stopped", (a: string) => a.startsWith("probe.")],
+  ["values", "Looked at values", (a: string) => a === "events.read"],
+  ["settings", "Settings", (a: string) => /^(masking|account|app|replay\.target)\./.test(a) || /^requests\.(limit|retention|start|stop)$/.test(a)]
+] as const;
+
+const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+/** 04:14 for today; the date goes in front of the time for an earlier day. */
+function clock(iso: string): string {
+  const date = new Date(iso);
+  if (isNaN(date.getTime())) return String(iso || "");
+  const hm = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return sameDay(date, new Date()) ? hm : date.toLocaleDateString("en-GB", { day: "numeric", month: "short" }) + " " + hm;
+}
+
+/** The History page: who started and stopped watches, and who looked at captured values. */
+export function HistoryPage({ me }: Pick<Shared, "me">) {
   const [audit, setAudit] = useState<AuditRow[] | null>(null);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<{ status?: number; text: string } | null>(null);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
+
+  useEffect(() => {
+    let live = true;
+    setAudit(null); setFailure(null);
+    api.get<AuditRow[]>("/audit?limit=200").then((rows) => { if (live) setAudit([...rows].reverse()); })
+      .catch((f: { status?: number; message: string }) => { if (live) setFailure({ status: f.status, text: f.status === 403 ? "Only people who can see every application can read the history." : "Could not load: " + f.message }); });
+    return () => { live = false; };
+  }, []);
+
+  const test = FILTERS.find((f) => f[0] === filter)![2] as (a: string) => boolean;
+  const shown = audit ? audit.filter((row) => test(row.action)) : null;
+  const refused = failure?.status === 403;
+  return (
+    <div className="hx-page" id="history-page">
+      <PageTitle title="History" pill={refused || !me.write ? <span className="wo-lookpill">Can only look</span> : "All applications"}
+        lead={refused ? "The history lists who started and stopped watches and who looked at captured values." : "Who started and stopped watches, and who looked at captured values."} />
+      {failure ? <section className="ac-card hx-fail" role="status"><p>{failure.text}</p></section> : (
+        <>
+          <p className="hx-intro">Newest first, the latest 200 entries. Every application shows in one list; the Details text names the application. "looked at captured values" is written at most once a minute for each reader and watch.</p>
+          <div className="hx-filters" role="group" aria-label="Show">
+            {FILTERS.map(([id, text]) => <button type="button" key={id} className={"hx-filter" + (filter === id ? " on" : "")} aria-pressed={filter === id} onClick={() => setFilter(id)}>{text}</button>)}
+          </div>
+          <section className="ac-card hx-card" aria-label="History">
+            {!shown ? <div className="ac-none">Loading…</div> : shown.length === 0 ? <div className="ac-none">{audit && audit.length ? "Nothing in this list." : "Nothing is recorded yet."}</div> : (
+              <table className="hx-table">
+                <thead><tr><th scope="col">Time</th><th scope="col">Who</th><th scope="col">Did what</th><th scope="col">Details</th></tr></thead>
+                <tbody>
+                  {shown.map((row, index) => (
+                    <tr key={index}>
+                      <td className="mono muted">{clock(row.time)}</td>
+                      <th scope="row">{row.user}</th>
+                      <td>{words[row.action] || row.action}</td>
+                      <td className="mono muted">{row.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * History as a page of its own, drawn over the page that was open (the board says: no address of its own).
+ * `onClose` shows the page below again. Esc closes it; so does going to another address.
+ */
+export function Drawer(props: Shared & { tab: "instances" | "history"; onTab(tab: "instances" | "history"): void; onClose(): void; onSignOut(): void; who: string }) {
+  const { onClose, go, app, me } = props;
+  const [top, setTop] = useState(56);
+
+  useLayoutEffect(() => {
+    const measure = () => { const bar = document.querySelector("header.top"); if (bar) setTop(Math.round(bar.getBoundingClientRect().bottom)); };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+
+  // The page below is covered: it must not take Tab or be read out while this page is open (it would repeat Places and the crumbs).
+  useEffect(() => {
+    const behind = Array.from(document.querySelectorAll<HTMLElement>("main.view"));
+    behind.forEach((node) => node.setAttribute("inert", ""));
+    return () => behind.forEach((node) => node.removeAttribute("inert"));
+  }, []);
 
   useEffect(() => {
     const on = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
     document.addEventListener("keydown", on);
-    return () => document.removeEventListener("keydown", on);
+    const start = location.hash;
+    const watch = setInterval(() => { if (location.hash !== start) onClose(); }, 120);
+    return () => { document.removeEventListener("keydown", on); clearInterval(watch); };
   }, [onClose]);
 
-  useEffect(() => {
-    if (tab !== "history") return;
-    let live = true;
-    setAudit(null); setFailure("");
-    api.get<AuditRow[]>("/audit?limit=200").then((rows) => { if (live) setAudit([...rows].reverse()); })
-      .catch((f: { status?: number; message: string }) => { if (live) setFailure(f.status === 403 ? "Only people who can see every application can read the history." : "Could not load: " + f.message); });
-    return () => { live = false; };
-  }, [tab]);
-
-  const leave = async (agentId: string | undefined, label: string) => {
-    if (!window.confirm("Disconnect " + label + "? Its watches are removed and it stops reporting. The program itself keeps running, and you can connect it again.")) return;
-    try {
-      await api.send("/discover", "POST", { disconnect: agentId });
-      setStatus(label + " is disconnected.");
-      await new Promise((wait) => setTimeout(wait, 2500));   // the instance hears about it on its next call
-      await refresh();
-    } catch (f) { setStatus("Could not disconnect: " + (f as Error).message); }
+  const place = (key: PlaceKey) => {
+    if (key === "history") return;
+    onClose();
+    go(key === "workspace" ? { name: "home" } : { name: key === "all" ? "all" : key === "apps" ? "connect" : key });
   };
 
   return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <div className="drawer" role="dialog" aria-label="Instances and history">
-        <div className="drawer-head">
-          <div className="tabs">
-            <button type="button" className="tab" data-tab="instances" aria-selected={tab === "instances"} onClick={() => onTab("instances")}>Instances</button>
-            <button type="button" className="tab" data-tab="history" aria-selected={tab === "history"} onClick={() => onTab("history")}>History</button>
-          </div>
-          <button type="button" id="close-settings" className="iconbtn" aria-label="Close" onClick={onClose}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15" /></svg></button>
-        </div>
-        <div className="drawer-body">
-          {tab === "instances" ? (
-            <div id="pane-instances">
-              <p className="hint">Every running copy of an application that has the Lupa agent.</p>
-              <div id="apps">
-                {apps.length === 0 && <div className="empty">No application has connected yet.</div>}
-                <button type="button" className="primary" onClick={() => { onClose(); go({ name: "connect" }); }}>Connect an application</button>
-                {apps.map((app) => (app.agents as Agent[]).map((agent, index) => (
-                  <Dline key={app.app + "/" + (agent.agent ?? index)} columns="c-inst" cells={[
-                    <i className={"dot " + (agent.online ? "mth" : "err")} />, app.app,
-                    <span className="mono muted">{agent.host + ", process " + agent.pid + (agent.commit ? ", commit " + agent.commit : "")}</span>,
-                    agent.online ? "running" : "not responding",
-                    agent.online ? <button type="button" className="small" disabled={!props.me.write} title={props.me.write ? undefined : "You can only look, so Disconnect is off. Ask an administrator for the role Can look and change watches."} onClick={() => leave(agent.agent, app.app + " on " + agent.host)}>Disconnect</button> : <span />
-                  ]} />
-                )))}
-              </div>
-            </div>
-          ) : (
-            <div id="pane-history">
-              <p className="hint">Who started and stopped what, and who looked at captured values.</p>
-              <div id="audit">
-                {failure ? <div className="empty">{failure}</div> : audit && (
-                  <>
-                    <Dline columns="c-audit" head cells={["Time", "Who", "Did what", "Details"]} />
-                    {audit.map((row, index) => (
-                      <Dline key={index} columns="c-audit" cells={[<span className="mono muted">{clock(row.time)}</span>, row.user, words[row.action] || row.action, <span className="mono muted">{row.detail}</span>]} />
-                    ))}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-        <div className="drawer-foot"><span id="who2" className="who">{who}</span><button type="button" id="disconnect" onClick={onSignOut}>Sign out</button></div>
-      </div>
-    </>
+    <div className="hx-over" role="region" aria-label="History" style={{ top }}>
+      <PageFrame current="history" app={app} page="History" onPlace={place} onHome={() => { onClose(); go({ name: "home" }); }}>
+        <HistoryPage me={me} />
+      </PageFrame>
+    </div>
   );
 }

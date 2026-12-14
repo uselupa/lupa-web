@@ -23,7 +23,7 @@ export const mem = {
 };
 
 export interface Me { name: string; write: boolean; allApplications?: boolean }
-export interface AppInfo { app: string; agents: { online: boolean; agent?: string; id?: string; host?: string; pid?: number }[] }
+export interface AppInfo { app: string; agents: { online: boolean; agent?: string; id?: string; host?: string; pid?: number; commit?: string; lastSeen?: string }[] }
 export interface Source { found?: boolean; connected?: boolean; file?: string; lines: string[]; commit?: string; running?: string[] }
 export interface Method { name: string; line: number; end: number; params: string[] }
 export interface Outline { methods?: Method[]; pending?: boolean; error?: string }

@@ -23,7 +23,7 @@ export function ValueNode({ value, depth = 0 }: { value: unknown; depth?: number
 /** Captured variables, one per row: the name on the left, the value on the right. */
 export function VarTable({ vals, tone }: { vals: Iterable<[string, string]>; tone?: string }) {
   return (
-    <div className={"vgrid top" + (tone ? " " + tone : "")}>
+    <div className={"vgrid vtop" + (tone ? " " + tone : "")}>
       {[...vals].filter(([name]) => name !== "this").map(([name, value]) => (
         <span key={name} style={{ display: "contents" }}><span className="vk">{name}</span><ValueNode value={value} /></span>
       ))}

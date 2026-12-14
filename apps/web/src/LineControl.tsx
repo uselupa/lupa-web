@@ -1,7 +1,8 @@
 import { useRef } from "react";
 import type { Selection } from "@lupa/core";
 import type { Method, Probe } from "./lupa";
-import { counted, timeLeft } from "@lupa/core";
+import { counted, plural } from "@lupa/core";
+import { ago } from "./describe";
 
 interface Props {
   sel: Selection;
@@ -23,13 +24,14 @@ export function LineControl({ sel, python, write, method, inputRef, onWhen, onSt
   if (block && sel.to - sel.from > 60) {
     const around = Math.max(1, sel.from + Math.floor((sel.to - sel.from) / 2) - 30);
     return (
-      <div className="linectl">
-        <b className="linehead">The block is longer than 60 lines.</b>
-        <span className="linehead2">A block can be at most 60 lines. Select fewer. Lines {sel.from} to {sel.to} are selected.</span>
+      <div className="linectl stack" role="group" aria-label="Watch this block">
+        <b className="linehead">A block can be at most 60 lines. Select fewer.</b>
+        <span className="linehead2">{"Lines " + sel.from + " to " + sel.to + " are selected."}</span>
         <div className="linebtns">
+          <button type="button" className="small" onClick={onCancel}>Cancel (Esc)</button>
           <button type="button" className="primary small" disabled={!write} onClick={() => onStart({ kind: "line", line: around, endLine: around + 59, expr: [] })}>Lines {around} to {around + 59}, around {around + 29}</button>
           <button type="button" className="small" disabled={!write} onClick={() => onStart({ kind: "line", line: sel.from, expr: [] })}>Watch line {sel.from} only</button>
-          <button type="button" className="small" onClick={onCancel}>Pick the lines myself (Esc)</button>
+          <button type="button" className="small" onClick={onCancel}>Pick the lines myself</button>
         </div>
       </div>
     );
@@ -48,7 +50,7 @@ export function LineControl({ sel, python, write, method, inputRef, onWhen, onSt
     return (
       <div className="linectl">
         <b className="linehead">{"You already watch " + (block ? "lines " + sel.from + " to " + sel.to : "line " + sel.from) + "."}</b>
-        <span className="linehead2">{"It " + (timeLeft(existing) ? "stops in " + timeLeft(existing).replace(" left", "") : "has finished") + " and has " + counted(existing) + "."}</span>
+        <span className="linehead2">{"It started " + (existing.createdAt ? ago(existing.createdAt, Date.now(), true) : "a while ago") + " and has " + (block ? counted(existing) : plural(existing.hits, "run")) + "."}</span>
         <div className="linebtns">
           <button type="button" className="primary small" onClick={() => onOpenExisting?.(existing)}>Open that watch</button>
           <button type="button" className="small" onClick={onCancel}>Cancel (Esc)</button>
@@ -61,12 +63,9 @@ export function LineControl({ sel, python, write, method, inputRef, onWhen, onSt
     <div className="linectl">
       <b className="linehead">{block ? "Lines " + sel.from + " to " + sel.to + " are selected." : "Line " + sel.from + " is selected."}</b>
       <span className="linehead2">What do you want to watch?</span>
-      <label className="whenfield">
-        <span>Only when (optional): a {language} expression, e.g. x == 0</span>
-        <input ref={field} defaultValue={sel.when ?? ""} placeholder="x == 0" aria-label={"Only when, optional, a " + language + " expression"}
-          onChange={(e) => onWhen(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); begin(); } }} />
-      </label>
+      <input ref={field} className="whenfield" defaultValue={sel.when ?? ""} placeholder={"Only when (optional): a " + language + " expression, e.g. x == 0"} aria-label={"Only when, optional, a " + language + " expression"}
+        onChange={(e) => onWhen(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); begin(); } else if (e.key === "Escape") { e.preventDefault(); onCancel(); } }} />
       <div className="linebtns">
         <button type="button" className="primary small" disabled={!write} onClick={begin}>
           {block ? "Watch lines " + sel.from + " to " + sel.to + " (values at every line)" : "Watch line " + sel.from + " only (values at this line)"}

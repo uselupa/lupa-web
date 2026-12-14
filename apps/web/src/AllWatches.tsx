@@ -8,10 +8,11 @@ import { NoProgram, hasApp } from "./RequestsParts";
 import { watchTitle } from "./Rail";
 import { ago, bare, describeClass, knownMethods, spelled, stopsIn } from "./describe";
 
-interface Kept { whose: "mine" | "everyone"; search: string; shown: number; done: boolean }
+type Sort = "person" | "newest" | "class";
+interface Kept { whose: "mine" | "everyone"; search: string; shown: number; done: boolean; sort: Sort }
 
 // Kept while the page is open, so coming back to this screen shows the same choices.
-let kept: Kept = { whose: "everyone", search: "", shown: 40, done: false };
+let kept: Kept = { whose: "everyone", search: "", shown: 40, done: false, sort: "person" };
 
 const watches = (n: number) => plural(n, "watch").replace("watchs", "watches");
 type Row = Probe & { when?: string; ttl?: number; createdAt?: string };
@@ -64,15 +65,20 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
   const mine = (p: Probe) => p.createdBy === me.name;
 
   const total = useMemo(() => probes.filter((p) => p.app === app), [probes, app]);
+  const forWhom = useMemo(() => total.filter((p) => f.whose === "everyone" || mine(p)), [total, f.whose, me.name]);
   const matching = useMemo(() => {
     const wanted = f.search.trim().toLowerCase();
-    return total
-      .filter((p) => (f.whose === "everyone" || mine(p))
-        && (!wanted || (bare(p.class) + " " + p.class + " " + (p.createdBy ?? "") + " " + p.line + " " + ((p as Row).when ?? "")).toLowerCase().includes(wanted)))
-      // inside a group: yours first, then person by person, then the newest
-      .sort((a, b) => (mine(b) ? 1 : 0) - (mine(a) ? 1 : 0) || String(a.createdBy ?? "").localeCompare(String(b.createdBy ?? "")) || parseInt(b.id.slice(1), 10) - parseInt(a.id.slice(1), 10));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [total, f.whose, f.search, me.name]);
+    const newestFirst = (a: Probe, b: Probe) => {
+      const time = (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0);
+      return time || b.id.localeCompare(a.id, undefined, { numeric: true });
+    };
+    return forWhom
+      .filter((p) => !wanted || (p.class + " " + (p.createdBy ?? "") + " line " + p.line + " " + (p.when ?? "")).toLowerCase().includes(wanted))
+      // Each sort stays within a lifecycle group. Preserve mine-first ordering as the default.
+      .sort((a, b) => f.sort === "newest" ? newestFirst(a, b)
+        : f.sort === "class" ? a.class.localeCompare(b.class) || a.line - b.line || newestFirst(a, b)
+        : Number(mine(b)) - Number(mine(a)) || (a.createdBy ?? "").localeCompare(b.createdBy ?? "") || newestFirst(a, b));
+  }, [forWhom, f.search, f.sort, me.name]);
 
   const byGroup = (g: Group) => matching.filter((p) => groupOf(p) === g);
   const got = byGroup("got"), waiting = byGroup("waiting"), bad = byGroup("bad"), done = byGroup("done");
@@ -131,16 +137,18 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
 
   const open = (p: Probe) => go({ name: "class", className: p.class, watchId: p.id });
   const title = (p: Probe) => watchTitle(p, knownMethods(app, p.class));
-  const detail = (p: Row): string => {
-    const where = p.endLine > p.line ? "lines " + p.line + " to " + p.endLine : "";
-    return p.class + (where && p.kind !== "exception" ? ", " + where : "") + (p.when ? ", only when " + p.when : "");
+  const location = (p: Probe): string => {
+    if (p.kind === "exception") return "Errors";
+    const label = title(p);
+    const suffix = " in " + bare(p.class);
+    return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label;
   };
 
   const dot = (g: Group) => g === "bad" ? <span className="aw-dot bad" aria-hidden="true">!</span> : g === "done" ? <span className="aw-dot done" aria-hidden="true" /> : <span className={"aw-dot " + (g === "got" ? "got" : "wait")} aria-hidden="true" />;
 
   const box = (p: Probe) => (
     <label className="aw-pick">
-      <input type="checkbox" checked={picked.has(p.id)} disabled={!me.write} aria-label={"Select " + title(p)}
+      <input type="checkbox" checked={picked.has(p.id)} disabled={!me.write} aria-label={"Select " + p.class + ": " + location(p)}
         title={me.write ? undefined : "You can only look, so Stop is off."} onChange={(e) => toggle(p, e.target.checked)} />
       <span className="aw-box" aria-hidden="true">{TICK}</span>
     </label>
@@ -151,7 +159,10 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
       {g === "done" ? <span /> : box(p)}
       <span className="aw-what">
         <span className="aw-dotcell">{dot(g)}</span>
-        <span><b>{title(p)}</b><span className="aw-sub mono">{detail(p)}</span></span>
+        <span className="aw-identity">
+          <b className="mono">{p.class.split(".").map((part, i) => <span key={i}>{i > 0 && <><span>.</span><wbr /></>}{part}</span>)}</b>
+          <span className="aw-sub">{location(p)}{p.when && ", only when " + p.when}</span>
+        </span>
       </span>
       <span className="aw-did">{did}</span>
       <span className="aw-by">{p.createdBy}</span>
@@ -183,7 +194,7 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
     : whoseWord + " in " + app + ": " + (live === 0 ? "none collecting" : live + " collecting") + (bad.length ? ", " + bad.length + " could not start" : "") + ".";
   const neverRan = done.filter((p) => p.hits === 0).length;
   const doneNote = neverRan === 0 ? "Stopped, expired, or finished collecting." : neverRan === 1 ? "One of them never ran a line." : (spelled(neverRan)[0].toUpperCase() + spelled(neverRan).slice(1)) + " of them never ran a line.";
-  const nothing = matching.length === 0;
+  const nothing = live + bad.length === 0 && done.length === 0;
 
   const doneRow = (p: Row) => {
     const secs = p.createdAt ? Math.max(1, Math.round((new Date(p.expiresAt).getTime() - new Date(p.createdAt).getTime()) / 1000)) : 0;
@@ -216,7 +227,21 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
             <button type="button" aria-pressed={f.whose === "everyone"} onClick={() => change({ whose: "everyone", shown: 40 })}>Everyone</button>
           </div>
           <span className="aw-summary">{summary + " A line can have only one watch of yours."}</span>
-          {total.length > 8 && <input type="search" className="aw-search" placeholder="Search by class, line or person" aria-label="Search watches" value={f.search} onChange={(e) => change({ search: e.target.value, shown: 40 })} />}
+          {total.length > 8 && (
+            <div className="aw-refine">
+              <input type="search" className="aw-search" placeholder="Search by class, line or person" aria-label="Search watches" value={f.search} onChange={(e) => change({ search: e.target.value, shown: 40 })} />
+              <span className="aw-match" role="status">{f.search.trim() ? watches(f.done ? done.length : matching.length) + " found" + (!f.done && done.length ? " (" + done.length + " done)" : "") : ""}</span>
+            </div>
+          )}
+          {total.length > 1 && (
+            <label className="aw-sort">Sort by
+              <select value={f.sort} onChange={(e) => change({ sort: e.target.value as Sort, shown: 40 })}>
+                <option value="person">Person (mine first)</option>
+                <option value="newest">Newest first</option>
+                <option value="class">Class and line</option>
+              </select>
+            </label>
+          )}
         </div>
         {nothing && !f.done ? (
           <div className="aw-empty">{total.length === 0 ? "Nobody is watching anything in " + app + " yet. Open a class and click a line to start a watch." : f.search.trim() ? "No watch matches. Clear the search, or search for something else." : "You have no watches in " + app + ". Choose Everyone to see the others."}</div>

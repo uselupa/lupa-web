@@ -22,8 +22,9 @@ READER = "readertoken_0123456789"
 
 
 class Stack:
-    def __init__(self, server_port, web_port, demo=True, extra_server_args=()):
+    def __init__(self, server_port, web_port, demo=True, extra_server_args=(), demo_agent=None):
         self.sp, self.wp, self.demo, self.extra = server_port, web_port, demo, list(extra_server_args)
+        self.demo_agent = demo_agent
         self.server = "http://127.0.0.1:%d" % server_port
         self.web = "http://127.0.0.1:%d/" % web_port
         self.pids, self.failures, self.errors = [], [], []
@@ -41,15 +42,19 @@ class Stack:
             return json.loads(a.read().decode() or "null")
 
     def __enter__(self):
+        agent_key = "test-agent-key-0123456789"
+        premain_args = ["--agent-key", agent_key] if self.demo_agent else []
         self._spawn(["java", "-jar", JAR, "--port", str(self.sp), "--data", self.data, "--user", "admin:" + TOKEN,
                      "--user", "reader:%s:*:read" % READER, "--sources", SOURCES,
-                     "--allow-origin", "http://127.0.0.1:%d" % self.wp] + self.extra)
+                     "--allow-origin", "http://127.0.0.1:%d" % self.wp] + premain_args + self.extra)
         if self.demo:
-            self.demo_proc = self._spawn(["java", "-cp", BUILD + "/demo", "demo.DemoApp"])
+            self.demo_proc = self._spawn(["java"] + (["-javaagent:%s=server=%s,app=demo,key=%s"
+                                         % (self.demo_agent, self.server, agent_key)] if self.demo_agent else [])
+                                         + ["-cp", BUILD + "/demo", "demo.DemoApp"])
         self._spawn(["npx", "vite", "--host", "127.0.0.1", "--port", str(self.wp), "--strictPort"], cwd=ROOT + "/apps/web",
                     env=dict(os.environ, LUPA_SERVER="http://127.0.0.1:9"))
         time.sleep(6)
-        if self.demo:
+        if self.demo and not self.demo_agent:
             found = self.call("/discover")
             mine = [x for x in found["processes"] if x["pid"] == self.demo_proc.pid]
             body = {"pid": self.demo_proc.pid, "app": "demo"}
@@ -58,7 +63,8 @@ class Stack:
             self.call("/discover", "POST", body)
             time.sleep(3)
         self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        chrome_path = os.environ.get("CHROME_PATH", "/usr/bin/google-chrome")
+        self.browser = self.pw.chromium.launch(executable_path=chrome_path, args=["--no-sandbox"])
         self.page = self.browser.new_page(viewport={"width": 1440, "height": 900})
         self.page.add_init_script("localStorage.setItem('lupa.server', '%s')" % self.server)
         self.page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)

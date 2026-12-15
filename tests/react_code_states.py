@@ -124,18 +124,12 @@ with Stack(server_port=PORT, web_port=PORT + 10000) as s:
                            "decimal number", "one of a fixed set", "one character", "date, zone", "yes or no", "guess: number"], "words for hidden, never read, depth limit, cut text and kinds: %s" % from_names)
 
     # ---- D19: someone who can only look: the sentence under the hidden note, and no watch buttons
-    pg.context.clear_cookies()
-    pg.goto(s.web)
-    pg.evaluate("localStorage.clear(); sessionStorage.clear(); localStorage.setItem('lupa.server', '%s')" % s.server)
     s.sign_in(READER)
     pg.goto(s.web + "#/class/demo.OrderService/" + line)
     pg.wait_for_selector(".crow", timeout=15000)
     pg.wait_for_timeout(1500)
     s.check("Opening values here is recorded in History." in pg.inner_text("aside.values"), "view-only: 'Opening values here is recorded in History.' is in the Values panel")
     s.check(pg.locator(".linectl").count() == 0, "view-only: no watch question")
-    pg.context.clear_cookies()
-    pg.goto(s.web)
-    pg.evaluate("localStorage.clear(); sessionStorage.clear(); localStorage.setItem('lupa.server', '%s')" % s.server)
     s.sign_in()
     pg.goto(s.web + "#/class/demo.OrderService/" + line)
     pg.wait_for_selector(".crow", timeout=15000)

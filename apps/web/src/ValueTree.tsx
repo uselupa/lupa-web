@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { asContainer, asObject, shortType } from "@lupa/core";
 import { api, type Me } from "./lupa";
 import { canon } from "./describe";
+import { ConfirmBox } from "./ConfirmBox";
 
 interface Shared { me: Me; setStatus(text: string): void }
 
@@ -65,19 +66,11 @@ export function flagOf(name: string, value: string, hiddenNames: string[]): Flag
   return null;
 }
 
-function HideButton({ name, me, setStatus, onHead }: { name: string; me: Me; setStatus(text: string): void; onHead?: boolean }) {
+type AskHide = (name: string, opener: HTMLButtonElement) => void;
+
+function HideButton({ name, me, askHide, onHead }: { name: string; me: Me; askHide: AskHide; onHead?: boolean }) {
   if (!(me.allApplications && me.write) || name === "this" || /^\d+$/.test(name)) return null;
-  const hide = async () => {
-    if (!window.confirm("Hide every variable or field called \"" + name + "\" for all applications? Its values show as *** in new captures. Earlier captures keep what they held. You can take the name off again in Settings.")) return;
-    try {
-      const rules = await api.get<{ names: string[]; bodyNames: string[]; showOnly: unknown; shapes: unknown }>("/settings/masking");
-      const names = Array.from(new Set(rules.names.concat(name)));
-      const body = Array.from(new Set(rules.bodyNames.concat(name)));
-      await api.send("/settings/masking", "POST", { names, bodyNames: body, showOnly: rules.showOnly, shapes: rules.shapes });
-      setStatus("\"" + name + "\" is hidden from now on.");
-    } catch (failure) { setStatus((failure as Error).message); }
-  };
-  return <button type="button" className={"thide" + (onHead ? " onhead" : "")} title="Hide this name from now on" aria-label={"Hide " + name} onClick={hide}>Hide</button>;
+  return <button type="button" className={"thide" + (onHead ? " onhead" : "")} title="Hide this name from now on" aria-label={"Hide " + name} onClick={(event) => askHide(name, event.currentTarget)}>Hide</button>;
 }
 
 /** Copies what Lupa read, or the path that reaches it, and says so. The copy is what Lupa holds, which is cut when the value was cut. */
@@ -115,14 +108,14 @@ export function unchangedLeaves(vals: Iterable<[string, string]>, before: Map<st
 
 interface NodeProps extends Shared {
   path: string; name: string; value: string; depth: number; words: string[]; opened: Set<string>; toggle(path: string): void;
-  withGuess: boolean; expr: string; hiddenNames: string[]; kept: boolean;
+  askHide: AskHide; withGuess: boolean; expr: string; hiddenNames: string[]; kept: boolean;
   /** What this value held in the capture it is compared with; undefined when it did not exist there. Only set while comparing. */
   before?: string; compare?: Compare | null;
 }
 
 const subExpr = (parent: string, key: string): string => /^\[\d+\]$/.test(key) ? parent + key : /^[A-Za-z_$][\w$]*$/.test(key) ? parent + "." + key : parent + "[" + key + "]";
 
-function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, withGuess, expr, hiddenNames, kept, before, compare }: NodeProps) {
+function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, askHide, withGuess, expr, hiddenNames, kept, before, compare }: NodeProps) {
   const kids = kidsOf(value);
   const [peek, setPeek] = useState(false);
   const comparing = Boolean(compare);
@@ -142,7 +135,7 @@ function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, 
         {flag && flag.note !== undefined && <span className="vnote">{flag.note}{flag.link && <a href="#/settings">Change the list in Settings.</a>}</span>}
         <span className="tact">
           <CopyButtons value={value} expr={expr} setStatus={setStatus} />
-          {value !== "***" && <HideButton name={name} me={me} setStatus={setStatus} />}
+          {value !== "***" && <HideButton name={name} me={me} askHide={askHide} />}
         </span>
       </div>
     );
@@ -163,7 +156,7 @@ function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, 
         <small className="tcount">{label}</small>
       </button>
       <div className="tbody">
-        {kids.items.map(([n, v]) => <Node key={n} path={path + "/" + n} name={n} value={v} depth={depth + 1} words={words} opened={opened} toggle={toggle} me={me} setStatus={setStatus} withGuess={true} expr={subExpr(expr, n)} hiddenNames={hiddenNames} kept={kept}
+        {kids.items.map(([n, v]) => <Node key={n} path={path + "/" + n} name={n} value={v} depth={depth + 1} words={words} opened={opened} toggle={toggle} me={me} setStatus={setStatus} askHide={askHide} withGuess={true} expr={subExpr(expr, n)} hiddenNames={hiddenNames} kept={kept}
           compare={beforeKids ? compare : null} before={beforeKids ? beforeKids.get(n) : undefined} />)}
         {kids.more && (
           <div className="tmore">
@@ -177,7 +170,7 @@ function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, 
       </div>
       <span className="tact onhead">
         <CopyButtons value={value} expr={expr} setStatus={setStatus} head />
-        <HideButton name={name} me={me} setStatus={setStatus} onHead />
+        <HideButton name={name} me={me} askHide={askHide} onHead />
       </span>
     </div>
   );
@@ -195,6 +188,35 @@ export function ValueTree({ rootId, vals, query, me, setStatus, command, hiddenN
   /** Show what changed since another capture, and leave out what did not. */
   compare?: Compare | null;
 }) {
+  const [asking, setAsking] = useState<{ name: string; opener: HTMLButtonElement; root: string } | null>(null);
+  const pending = useRef(false);
+  const [hiding, setHiding] = useState(false);
+  const allowed = Boolean(me.allApplications && me.write);
+  const question = allowed && asking?.root === rootId ? asking : null;
+  const askHide: AskHide = (name, opener) => { if (!pending.current) setAsking({ name, opener, root: rootId }); };
+  const close = () => {
+    if (pending.current) return;
+    setAsking(null);
+    question?.opener.focus();
+  };
+  const hide = async () => {
+    if (!question || pending.current) return;
+    const { name } = question;
+    pending.current = true;
+    setHiding(true);
+    try {
+      const rules = await api.get<{ names: string[]; bodyNames: string[]; showOnly: unknown; shapes: unknown }>("/settings/masking");
+      const names = Array.from(new Set(rules.names.concat(name)));
+      const body = Array.from(new Set(rules.bodyNames.concat(name)));
+      await api.send("/settings/masking", "POST", { names, bodyNames: body, showOnly: rules.showOnly, shapes: rules.shapes });
+      setStatus("\"" + name + "\" is hidden from now on.");
+    } catch (failure) { setStatus((failure as Error).message); }
+    finally {
+      pending.current = false;
+      setHiding(false);
+      close();
+    }
+  };
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const [seen] = useState<Set<string>>(() => new Set());
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -247,8 +269,13 @@ export function ValueTree({ rootId, vals, query, me, setStatus, command, hiddenN
   const withGuess = ordered.some(([, value]) => kidsOf(String(value)));
   return (
     <div ref={box} className={"tree" + (withGuess ? "" : " flat")} onKeyDown={onKey}>
+      {question && <ConfirmBox title={"Hide " + question.name + "?"} keepLabel={"Keep " + question.name + " visible"}
+        confirmLabel={"Hide " + question.name} onKeep={close} onConfirm={hide} busy={hiding}>
+        Hide every variable or field called "{question.name}" for all applications? Its values show as *** in new captures.
+        Earlier captures keep what they held. You can take the name off again in Settings.
+      </ConfirmBox>}
       {ordered.map(([name, value]) => (
-        <Node key={name} path={rootId + "/" + name} name={name} value={String(value)} depth={0} words={words} opened={effective} toggle={toggle} me={me} setStatus={setStatus} withGuess={withGuess} expr={name} hiddenNames={hiddenNames} kept={kept}
+        <Node key={name} path={rootId + "/" + name} name={name} value={String(value)} depth={0} words={words} opened={effective} toggle={toggle} me={me} setStatus={setStatus} askHide={askHide} withGuess={withGuess} expr={name} hiddenNames={hiddenNames} kept={kept}
           compare={compare} before={compare ? compare.before.get(name) : undefined} />
       ))}
     </div>

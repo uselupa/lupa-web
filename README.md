@@ -21,6 +21,12 @@ npm run build                             # apps/web/dist
 python3 tests/react_keyboard.py <lupa build dir> <sources dir>   # real-server test
 ```
 
+## History
+
+Open History from the Menu or Places. Escape or Back closes it and returns to the screen that was
+open without clearing the selected code line. The History address can be bookmarked or shared;
+viewers still need the normal server access and permission to read the audit history.
+
 ## Native
 
 - Desktop: `apps/desktop` (Tauri). The server has to answer cross-origin calls from the app's origin.

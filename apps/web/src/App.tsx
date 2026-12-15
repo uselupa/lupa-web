@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { View } from "@lupa/core";
-import { fromHash, newestWatch, shortClass, themeChoice, toHash, type ThemeChoice } from "@lupa/core";
+import { newestWatch, shortClass, themeChoice, toHash, type ThemeChoice } from "@lupa/core";
 import { api, mem, setToken, type AppInfo, type Me, type Method, type Probe } from "./lupa";
 import { SignIn, SignInWaiting } from "./SignIn";
 import { ClassView } from "./ClassView";
@@ -10,6 +10,7 @@ import { AllWatches } from "./AllWatches";
 import { Connect } from "./Connect";
 import { Settings } from "./Settings";
 import { Drawer } from "./Drawer";
+import { historyHash, readAddress } from "./historyRoute";
 import { Rail } from "./Rail";
 import { FoldButton, Slim, useFold } from "./Fold";
 import { MenuPanel, PageFrame, TopBar, placeOf, type PlaceKey } from "./Shell";
@@ -57,17 +58,23 @@ export function App() {
     setChosen(next);
     try { sessionStorage.setItem(CHOSEN, next); } catch { /* stays for this page only */ }
   }, []);
-  const [view, setView] = useState<View>(() => fromHash(location.hash));
+  const [view, setView] = useState<View>(() => readAddress(location.hash).view);
   const [status, setStatus] = useState("");
-  const [drawer, setDrawer] = useState<null | "instances" | "history">(null);
+  const [inHistory, setInHistory] = useState(() => readAddress(location.hash).inHistory);
   const [menu, setMenu] = useState(false);
-  const menuWas = useRef(false);
+  const obscuredBefore = useRef(false);
+  const historyOpener = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const parts = Array.from(document.querySelectorAll<HTMLElement>("main.view, .shellcrumbs, nav[aria-label='Watches and classes']"));
-    for (const el of parts) { if (menu) el.setAttribute("inert", ""); else if (menuWas.current) el.removeAttribute("inert"); }
-    if (menuWas.current && !menu) document.querySelector<HTMLElement>(".menubtn")?.focus();
-    menuWas.current = menu;
-  }, [menu, view]);
+    const parts = Array.from(document.querySelectorAll<HTMLElement>("main.view, header .shellcrumbs, nav[aria-label='Watches and classes']"));
+    const obscured = menu || inHistory;
+    for (const el of parts) el.toggleAttribute("inert", obscured);
+    if (obscuredBefore.current && !obscured) {
+      const opener = historyOpener.current;
+      (opener?.isConnected ? opener : document.querySelector<HTMLElement>(".menubtn"))?.focus();
+      historyOpener.current = null;
+    }
+    obscuredBefore.current = obscured;
+  }, [menu, inHistory, view]);
   const [railOpen, setRailOpen] = useState(false);
   const [from, setFrom] = useState<View | null>(null);
   const [files, setFiles] = useState<Record<string, string>>({});
@@ -124,13 +131,14 @@ export function App() {
     return () => { live = false; clearInterval(timer); };
   }, [token, refresh, signOut]);
 
-  // The Menu and the narrow-screen rail are one step in the browser history each: Back closes them.
+  // Menu, rail and History use a browser history step so Back closes the layer.
   useEffect(() => {
     const on = () => {
-      setView(fromHash(location.hash));
+      const address = readAddress(location.hash);
+      setView(address.view); setInHistory(address.inHistory);
       const layer = (history.state as { layer?: string } | null)?.layer;
-      setMenu(layer === "menu");
-      setRailOpen(layer === "rail");
+      setMenu(!address.inHistory && layer === "menu");
+      setRailOpen(!address.inHistory && layer === "rail");
     };
     window.addEventListener("popstate", on);
     window.addEventListener("hashchange", on);
@@ -138,7 +146,10 @@ export function App() {
   }, []);
 
   const openLayer = useCallback((layer: "menu" | "rail") => {
-    history.pushState({ layer }, "", location.href);
+    const address = readAddress(location.hash);
+    if (address.inHistory && history.state?.layer === "history") history.replaceState({ layer }, "", toHash(address.view));
+    else history.pushState({ layer }, "", address.inHistory ? toHash(address.view) : location.href);
+    setInHistory(false);
     setMenu(layer === "menu"); setRailOpen(layer === "rail");
   }, []);
   const closeLayer = useCallback(() => {
@@ -151,8 +162,18 @@ export function App() {
     const inLayer = Boolean((history.state as { layer?: string } | null)?.layer);
     if (inLayer) history.replaceState(null, "", hash);   // the layer's step is used up: choosing something leaves it
     else if (location.hash !== hash) history.pushState(null, "", hash);
-    setMenu(false); setRailOpen(false); setDrawer(null); setSerial((n) => n + 1);
+    setMenu(false); setRailOpen(false); setInHistory(false); setSerial((n) => n + 1);
     setView(next);
+  }, []);
+
+  const closeHistory = useCallback(() => {
+    if (!readAddress(location.hash).inHistory) return;
+    if (history.state?.layer === "history") history.back();
+    else {
+      // Direct/shared links have no underlying History step in this tab.
+      history.replaceState(null, "", toHash(readAddress(location.hash).view));
+      setInHistory(false);
+    }
   }, []);
 
   const app = apps.some((a) => a.app === chosen) ? chosen : apps[0]?.app ?? "";
@@ -194,15 +215,25 @@ export function App() {
   const fileOf = (className: string) => files[className] ?? shortClass(className);
   const label = (v: View): string => v.name === "home" ? "Home" : v.name === "class" ? fileOf(v.className) : v.name === "all" ? "All watches" : v.name === "requests" ? "Requests" : v.name === "connect" ? "Apps and connect" : "Settings";
   const here = view.name === "class" && runLabel ? runLabel : label(view);
-  const backLabel = railOpen ? (view.name === "class" ? "the code" : here) : menu ? here : view.name === "home" ? null : from && !sameView(from, view) ? label(from) : "Home";
+  const backLabel = railOpen ? (view.name === "class" ? "the code" : here) : menu || inHistory ? here : view.name === "home" ? null : from && !sameView(from, view) ? label(from) : "Home";
   const onBack = () => {
-    if (menu || railOpen) closeLayer();
+    if (inHistory) closeHistory();
+    else if (menu || railOpen) closeLayer();
     else go(from && !sameView(from, view) ? from : { name: "home" });
   };
 
   const openClass = (className: string, watchId: string | null) => go({ name: "class", className, watchId });
   const place = (key: PlaceKey) => {
-    if (key === "history") { setMenu(false); if ((history.state as { layer?: string } | null)?.layer) history.back(); setDrawer("history"); return; }
+    if (key === "history") {
+      if (inHistory) return;
+      historyOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const hash = historyHash(view);
+      // Selecting History in Menu consumes that step, so Back returns straight to the page.
+      if (history.state?.layer) history.replaceState({ layer: "history" }, "", hash);
+      else history.pushState({ layer: "history" }, "", hash);
+      setMenu(false); setRailOpen(false); setInHistory(true);
+      return;
+    }
     if (key === "workspace") {
       const last = recentClasses(app, probes, me.name)[0];
       go(last && app ? { name: "class", className: last, watchId: newestWatch(probes, app, last, me.name) } : { name: "home" });
@@ -235,7 +266,7 @@ export function App() {
         rail={narrow && hasRail ? { open: railOpen, onToggle: () => (railOpen ? closeLayer() : openLayer("rail")) } : null} narrow={narrow} />
       {menu && <MenuPanel app={app} me={me} current={placeOf(view)} from={here} onPlace={place} onClose={closeLayer} onSignOut={() => { setMenu(false); signOut(); }} />}
       {railOpen && <RailLayer from={here} onClose={closeLayer} />}
-      {drawer && <Drawer {...shared} tab={drawer} onTab={setDrawer} onClose={() => setDrawer(null)} onSignOut={() => { setDrawer(null); signOut(); }} who={me.name} />}
+      {inHistory && <Drawer {...shared} onClose={closeHistory} />}
       <p className="problem bar" role="status" aria-live="polite">{status || linkNote}</p>
       <main className="view" aria-label={pageName}>
         {view.name === "class" ? (

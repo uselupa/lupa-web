@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./lupa";
 import type { Shared } from "./shared";
 import { PageFrame, PageTitle, type PlaceKey } from "./Shell";
@@ -78,13 +78,10 @@ export function HistoryPage({ me }: Pick<Shared, "me">) {
   );
 }
 
-/**
- * History as a page of its own, drawn over the page that was open (the board says: no address of its own).
- * `onClose` shows the page below again. Esc closes it; so does going to another address.
- */
-export function Drawer(props: Shared & { tab: "instances" | "history"; onTab(tab: "instances" | "history"): void; onClose(): void; onSignOut(): void; who: string }) {
-  const { onClose, go, app, me } = props;
+/** History is a route layer above the page that was open. Escape closes only this layer. */
+export function Drawer({ onClose, go, app, me }: Shared & { onClose(): void }) {
   const [top, setTop] = useState(56);
+  const region = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     const measure = () => { const bar = document.querySelector("header.top"); if (bar) setTop(Math.round(bar.getBoundingClientRect().bottom)); };
@@ -93,30 +90,26 @@ export function Drawer(props: Shared & { tab: "instances" | "history"; onTab(tab
     return () => window.removeEventListener("resize", measure);
   }, []);
 
-  // The page below is covered: it must not take Tab or be read out while this page is open (it would repeat Places and the crumbs).
   useEffect(() => {
-    const behind = Array.from(document.querySelectorAll<HTMLElement>("main.view"));
-    behind.forEach((node) => node.setAttribute("inert", ""));
-    return () => behind.forEach((node) => node.removeAttribute("inert"));
-  }, []);
-
-  useEffect(() => {
-    const on = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    document.addEventListener("keydown", on);
-    const start = location.hash;
-    const watch = setInterval(() => { if (location.hash !== start) onClose(); }, 120);
-    return () => { document.removeEventListener("keydown", on); clearInterval(watch); };
+    region.current?.focus();
+    const on = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      if (!event.repeat) onClose();
+    };
+    document.addEventListener("keydown", on, true);
+    return () => document.removeEventListener("keydown", on, true);
   }, [onClose]);
 
   const place = (key: PlaceKey) => {
     if (key === "history") return;
-    onClose();
     go(key === "workspace" ? { name: "home" } : { name: key === "all" ? "all" : key === "apps" ? "connect" : key });
   };
 
   return (
-    <div className="hx-over" role="region" aria-label="History" style={{ top }}>
-      <PageFrame current="history" app={app} page="History" onPlace={place} onHome={() => { onClose(); go({ name: "home" }); }}>
+    <div ref={region} tabIndex={-1} className="hx-over" role="region" aria-label="History" style={{ top }}>
+      <PageFrame current="history" app={app} page="History" onPlace={place} onHome={() => go({ name: "home" })}>
         <HistoryPage me={me} />
       </PageFrame>
     </div>

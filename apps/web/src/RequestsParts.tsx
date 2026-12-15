@@ -347,6 +347,7 @@ export function StoragePage({ c, info }: { c: C; info: Req }) {
         <div className="rq-limit"><span>Store at most</span><Num value={limit} label="Requests stored per minute" min={1} max={10000} onChange={setLimit} disabled={!write} /><span>requests a minute from this application; the rest are counted and dropped. (1 to 10,000)</span></div>
         <div className="rq-limit"><span>Slow from</span><Num value={slow} label="Slow from milliseconds" min={1} max={600000} onChange={setSlow} disabled={!write} /><span>ms (1 to 600,000)</span></div>
         <div className="rq-limit"><span>Use at most</span><Num value={space} label="Megabytes this application may use" min={1} max={102400} onChange={setSpace} disabled={!write} /><span>{"MB, " + Math.round((info.usedKb || 0) / 1024 * 10) / 10 + " MB used (1 to 102,400)"}</span></div>
+        <p className="rq-p">Per-app retention days <span className="rq-pill info">Later</span></p>
         {off && <p className="rq-lookline">{off}</p>}
         <div className="rq-actions">
           <button type="button" className={write ? "primary" : "dashed"} disabled={!write || busy === "mine" || !mineOk}

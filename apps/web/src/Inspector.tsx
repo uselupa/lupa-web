@@ -91,13 +91,14 @@ interface Props {
   onPick(run: Run): void;
   /** The name of the method that holds the watched line, when the outline is known. */
   methodName?: string | null;
+  python?: boolean;
   fold?: React.ReactNode;
   /** Esc on the tree of values folds the panel away. */
   onClose?(): void;
 }
 
 /** The Values panel of a line watch: everything the chosen capture holds, one capture at a time. */
-export function Inspector({ probe, runs, current, me, setStatus, onPick, methodName, fold, onClose }: Props) {
+export function Inspector({ probe, runs, current, me, setStatus, onPick, methodName, fold, onClose, python }: Props) {
   const hidden = useHidden();
   const [query, setQuery] = useState("");
   const [openAll, setOpenAll] = useState<{ n: number; open: boolean } | null>(null);
@@ -210,7 +211,7 @@ export function Inspector({ probe, runs, current, me, setStatus, onPick, methodN
         )}
       </div>}
       {!nested && <div className="thead2" aria-hidden="true"><span>Name</span><span>Value</span></div>}
-      <ValueTree rootId={probe.id + "/" + current.id} vals={[...frame.vals]} query={query} me={me} setStatus={setStatus} command={openAll} hiddenNames={hidden?.names ?? []} kept onClose={onClose} compare={compare} />
+      <ValueTree python={python} rootId={probe.id + "/" + current.id} vals={[...frame.vals]} query={query} me={me} setStatus={setStatus} command={openAll} hiddenNames={hidden?.names ?? []} kept onClose={onClose} compare={compare} />
       {compare && unchanged.length > 0 && !showSame && (
         <p className="note">{plural(unchanged.length, "unchanged value is", "unchanged values are") + " hidden: " + unchanged.slice(0, 4).join(", ") + (unchanged.length > 4 ? " and more" : "") + ". "}<button type="button" className="linkish" onClick={() => setShowSame(true)}>Show</button></p>
       )}

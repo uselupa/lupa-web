@@ -51,7 +51,7 @@ export function guess(value: string): string {
 
 /** A value Lupa did not or could not show whole, said in a word and a sentence, the way the Values-limits board draws them. All of it is read off the text the agent wrote. */
 interface Flag { word: string; tone: "cut" | "hidden" | "depth" | "unread" | "retry"; note?: string; link?: boolean }
-export function flagOf(name: string, value: string, hiddenNames: string[]): Flag | null {
+export function flagOf(name: string, value: string, hiddenNames: string[], python = false): Flag | null {
   if (value === "***") {
     const listed = hiddenNames.some((n) => n.toLowerCase() === name.toLowerCase());
     return { word: "hidden", tone: "hidden", link: true, note: listed ? "The name " + name + " is on the hidden names list. " : "A rule in Settings hides this value. " };
@@ -61,7 +61,14 @@ export function flagOf(name: string, value: string, hiddenNames: string[]): Flag
   if (value === "<changed while it was read>") return { word: "try the next run", tone: "retry", note: "Another thread was changing it. Not permanent." };
   if (/^[A-Za-z_$][\w$]*@[0-9a-f]{1,8}$/.test(value)) return { word: "depth limit", tone: "depth" };
   const text = /^"([\s\S]*)\.\.\."$/.exec(value);
-  if (text && (text[1].length === 200 || text[1].length === 2000)) return { word: "cut after " + text[1].length.toLocaleString("en-GB") + " characters", tone: "cut", note: "Lupa does not know how long the whole text was." + (text[1].length === 200 ? " On a watch you set the cut comes at 2,000." : "") };
+  if (text) {
+    // Python slices Unicode code points; Java and JavaScript use UTF-16 code units.
+    const length = python ? Array.from(text[1]).length : text[1].length;
+    if (length === 200 || (!python && length === 2000)) {
+      const watchLimit = !python && length === 200 ? " On a watch you set the cut comes at 2,000." : "";
+      return { word: "cut after " + length.toLocaleString("en-GB") + " characters", tone: "cut", note: "Lupa does not know how long the whole text was." + watchLimit };
+    }
+  }
   return null;
 }
 
@@ -115,14 +122,14 @@ export function unchangedLeaves(vals: Iterable<[string, string]>, before: Map<st
 
 interface NodeProps extends Shared {
   path: string; name: string; value: string; depth: number; words: string[]; opened: Set<string>; toggle(path: string): void;
-  withGuess: boolean; expr: string; hiddenNames: string[]; kept: boolean;
+  withGuess: boolean; expr: string; hiddenNames: string[]; kept: boolean; python: boolean;
   /** What this value held in the capture it is compared with; undefined when it did not exist there. Only set while comparing. */
   before?: string; compare?: Compare | null;
 }
 
 const subExpr = (parent: string, key: string): string => /^\[\d+\]$/.test(key) ? parent + key : /^[A-Za-z_$][\w$]*$/.test(key) ? parent + "." + key : parent + "[" + key + "]";
 
-function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, withGuess, expr, hiddenNames, kept, before, compare }: NodeProps) {
+function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, withGuess, expr, hiddenNames, kept, before, compare, python }: NodeProps) {
   const kids = kidsOf(value);
   const [peek, setPeek] = useState(false);
   const comparing = Boolean(compare);
@@ -130,7 +137,7 @@ function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, 
   if (!kids) {
     if (words.length && !matchesAll((name + " " + value).toLowerCase(), words)) return null;
     if (comparing && !changed && !compare!.showSame) return null;
-    const flag = flagOf(name, value, hiddenNames);
+    const flag = flagOf(name, value, hiddenNames, python);
     return (
       <div className={"trow" + (depth === 0 ? " lead" : "") + (changed ? " changed" : "")} data-vrow="" tabIndex={-1}>
         <span className="vk">{name}</span>
@@ -163,7 +170,7 @@ function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, 
         <small className="tcount">{label}</small>
       </button>
       <div className="tbody">
-        {kids.items.map(([n, v]) => <Node key={n} path={path + "/" + n} name={n} value={v} depth={depth + 1} words={words} opened={opened} toggle={toggle} me={me} setStatus={setStatus} withGuess={true} expr={subExpr(expr, n)} hiddenNames={hiddenNames} kept={kept}
+        {kids.items.map(([n, v]) => <Node key={n} path={path + "/" + n} name={n} value={v} depth={depth + 1} words={words} opened={opened} toggle={toggle} me={me} setStatus={setStatus} withGuess={true} expr={subExpr(expr, n)} hiddenNames={hiddenNames} kept={kept} python={python}
           compare={beforeKids ? compare : null} before={beforeKids ? beforeKids.get(n) : undefined} />)}
         {kids.more && (
           <div className="tmore">
@@ -184,7 +191,7 @@ function Node({ path, name, value, depth, words, opened, toggle, me, setStatus, 
 }
 
 /** Everything a capture holds, as a tree. A small object opens by itself the first time it is seen. */
-export function ValueTree({ rootId, vals, query, me, setStatus, command, hiddenNames = [], kept = true, onClose, compare = null }: {
+export function ValueTree({ rootId, vals, query, me, setStatus, command, hiddenNames = [], kept = true, onClose, compare = null, python = false }: {
   rootId: string; vals: [string, string][]; query: string; me: Me; setStatus(text: string): void; command: { n: number; open: boolean } | null;
   /** The names on the server's hidden list, to say why a value shows as ***. */
   hiddenNames?: string[];
@@ -194,6 +201,8 @@ export function ValueTree({ rootId, vals, query, me, setStatus, command, hiddenN
   onClose?(): void;
   /** Show what changed since another capture, and leave out what did not. */
   compare?: Compare | null;
+  /** Python captures clip text by Unicode code point. */
+  python?: boolean;
 }) {
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const [seen] = useState<Set<string>>(() => new Set());
@@ -248,7 +257,7 @@ export function ValueTree({ rootId, vals, query, me, setStatus, command, hiddenN
   return (
     <div ref={box} className={"tree" + (withGuess ? "" : " flat")} onKeyDown={onKey}>
       {ordered.map(([name, value]) => (
-        <Node key={name} path={rootId + "/" + name} name={name} value={String(value)} depth={0} words={words} opened={effective} toggle={toggle} me={me} setStatus={setStatus} withGuess={withGuess} expr={name} hiddenNames={hiddenNames} kept={kept}
+        <Node key={name} path={rootId + "/" + name} name={name} value={String(value)} depth={0} words={words} opened={effective} toggle={toggle} me={me} setStatus={setStatus} withGuess={withGuess} expr={name} hiddenNames={hiddenNames} kept={kept} python={python}
           compare={compare} before={compare ? compare.before.get(name) : undefined} />
       ))}
     </div>

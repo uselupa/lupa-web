@@ -30,11 +30,13 @@ interface Props {
   onGoHome?(): void;
   /** Words for the Back button that fit this screen, such as "Hard.java, pick a line" or "Hard.java, run 3"; null when Back should say nothing special. */
   onBackLabel?(label: string | null): void;
+  /** The selected block’s group count, from the same captures already open in Values. */
+  onBlockRuns?(block: { app: string; id: string; count: number } | null): void;
 }
 
 const packageOf = (className: string): string => { const at = className.lastIndexOf("."); return at > 0 ? className.slice(0, at) : ""; };
 
-export function ClassView({ app, className, watchId, me, probes, onOpen, onChanged, onStatus, onAll, onInfo, onLine, onGoHome, onBackLabel }: Props) {
+export function ClassView({ app, className, watchId, me, probes, onOpen, onChanged, onStatus, onAll, onInfo, onLine, onGoHome, onBackLabel, onBlockRuns }: Props) {
   const [source, setSource] = useState<Source | null>(null);
   const [outline, setOutline] = useState<Outline | null>(null);
   const [loaded, setLoaded] = useState<{ id: string; runs: Run[]; counts: Map<string, Map<number, number>> }>({ id: "", runs: [], counts: new Map() });
@@ -96,6 +98,12 @@ export function ClassView({ app, className, watchId, me, probes, onOpen, onChang
       setRunId((current) => (following || !current || !built.some((r) => r.id === current) ? newest : current));
     }).catch(() => { /* the next refresh tries again */ });
   }, [app, open?.id, hits]);
+
+  const openBlockId = open && kind(open) === "blk" && loaded.id === open.id && runs.length ? open.id : null;
+  useEffect(() => {
+    onBlockRuns?.(openBlockId ? { app, id: openBlockId, count: runs.length } : null);
+  }, [app, openBlockId, runs.length, onBlockRuns]);
+  useEffect(() => () => onBlockRuns?.(null), [onBlockRuns]);
 
   const run = runs.find((r) => r.id === runId) ?? null;
   const same = (() => {

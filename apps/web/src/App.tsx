@@ -46,6 +46,7 @@ export function App() {
   const [serial, setSerial] = useState(0);
   const [appsLoaded, setAppsLoaded] = useState(false);
   const [runLabel, setRunLabel] = useState<string | null>(null);
+  const [blockRuns, setBlockRuns] = useState<{ app: string; id: string; count: number } | null>(null);
   const [probes, setProbes] = useState<Probe[]>([]);
   // The application the person chose. It is kept for this tab, so a reload does not go back to the first one, and it is not forgotten
   // when the program is missing from one answer: `app` below is the chosen one while it is listed, else the first listed.
@@ -218,6 +219,7 @@ export function App() {
     railFolded && !narrow ? <Slim which="rail" label="Classes and watches" onOpen={() => setRailFolded(false)} /> :
     narrow && !railOpen ? null : (
       <Rail app={app} me={me} probes={probes} className={currentClass} methods={methods} watchId={view.name === "class" ? view.watchId : null} activeLine={view.name === "class" ? activeLine : null}
+        blockRuns={blockRuns?.app === app ? blockRuns : null}
         drawer={narrow} onOpen={openClass} onAll={() => go({ name: "all" })}
         onMethod={(className, method) => { askFocusNow(className, method.line); if (className !== currentClass) openClass(className, null); else if (railOpen) closeLayer(); }}
         fold={narrow ? undefined : <FoldButton which="rail" label="Classes and watches" onFold={() => setRailFolded(true)} />} />
@@ -248,7 +250,7 @@ export function App() {
                 if (info.file) setFiles((cur) => (cur[className] === info.file ? cur : { ...cur, [className]: info.file as string }));
                 if (info.methods) { giveMethods(app, className, info.methods); setOutline((cur) => (cur && cur.className === className && cur.methods === info.methods ? cur : { className, methods: info.methods as Method[] })); }
               }}
-              onBackLabel={setRunLabel} onLine={setActiveLine} onGoHome={() => go({ name: "home" })} />
+              onBlockRuns={setBlockRuns} onBackLabel={setRunLabel} onLine={setActiveLine} onGoHome={() => go({ name: "home" })} />
           </div>
         ) : view.name === "home" ? (
           <div className="cls homewrap">

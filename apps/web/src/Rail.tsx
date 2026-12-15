@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Probe } from "@lupa/core";
-import { newestWatch, plural, state } from "@lupa/core";
+import { counted, kind, newestWatch, plural, state } from "@lupa/core";
 import { api, mem, type Me, type Method } from "./lupa";
 import { bare, ago, describeClass, knownMethods, methodAt, spelled, stopsIn } from "./describe";
 
@@ -14,6 +14,7 @@ export interface RailProps {
   methods?: Method[];
   /** The watch on screen, if any: it is highlighted in "Your watches". */
   watchId?: string | null;
+  blockRuns?: { id: string; count: number } | null;
   /** A line on screen (the open watch's line, or the line being selected): the method that holds it is highlighted. */
   activeLine?: number | null;
   onOpen(className: string, watchId: string | null): void;
@@ -27,9 +28,12 @@ export interface RailProps {
 }
 
 /** The one-line sentence for a watch in the rail, built from the watch itself. `newest` is when the last value came in, if known. */
-export function watchSentence(p: Probe, newest: string | undefined, now: number = Date.now()): string {
+export function watchSentence(p: Probe, newest: string | undefined, now: number = Date.now(), blockRunCount?: number): string {
   const s = state(p);
-  if (s.key === "capturing") return "Got values. " + plural(p.hits, "run") + (newest ? ", newest " + ago(newest, now) : "");
+  if (s.key === "capturing") {
+    const count = kind(p) === "blk" ? (blockRunCount === undefined ? counted(p) : plural(blockRunCount, "run")) : plural(p.hits, "run");
+    return "Got values. " + count + (newest ? ", newest " + ago(newest, now) : "");
+  }
   if (s.key === "waiting" || s.key === "ready") { const left = stopsIn(p.expiresAt, now); return "Waiting for your code to run." + (left ? " Stops in " + left : ""); }
   if (s.key === "problem") return s.word + ".";
   return s.word + ".";
@@ -111,6 +115,7 @@ function useClassNames(app: string, probes: Probe[], className: string | undefin
 /** The left rail of Home, Code and the narrow-screen drawer: "Your watches", then "Classes in <app>". */
 export function Rail(props: RailProps) {
   const { app, me, probes, className, methods, watchId, activeLine, onOpen, onAll, onMethod, fold, drawer } = props;
+  const blockRuns = props.blockRuns;
   useTick(5000);
   const [folds, setFolds] = useState<Record<string, boolean>>({});
   const [, redraw] = useState(0);
@@ -194,7 +199,7 @@ export function Rail(props: RailProps) {
               <span className={"wdot " + dot} aria-hidden="true" />
               <span className="grow">
                 <b>{watchTitle(p, methodsOf(p.class))}</b>
-                <span className="sentence">{watchSentence(p, newest[p.id], now) + (mine(p) || !me.write ? (mine(p) ? "" : " (" + (p.createdBy ?? "someone") + ")") : "")}</span>
+                <span className="sentence">{watchSentence(p, newest[p.id], now, p.id === watchId && blockRuns?.id === p.id ? blockRuns.count : undefined) + (mine(p) || !me.write ? (mine(p) ? "" : " (" + (p.createdBy ?? "someone") + ")") : "")}</span>
               </span>
             </button>
           );

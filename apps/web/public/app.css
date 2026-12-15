@@ -1589,3 +1589,7 @@ button.stp:disabled { opacity: 1; border: 1px dashed var(--edge); color: var(--m
 .door.siwaiting { padding-bottom: 30px; }
 .door .siwait { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 20px; color: var(--muted); font-size: 0.875rem; }
 .door .siwait i { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid var(--val); display: inline-block; }
+
+/* Keyboard shortcut past the top bar and rail on the class screen. */
+.skip-code { position: fixed; top: 12px; left: 12px; z-index: 20; padding: 8px 14px; border-radius: var(--rs); background: var(--panel); transform: translateY(calc(-100% - 16px)); }
+.skip-code:focus { transform: none; }

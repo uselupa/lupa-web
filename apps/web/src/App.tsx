@@ -229,6 +229,13 @@ export function App() {
 
   return (
     <div className="app">
+      {view.name === "class" && !menu && !railOpen && !drawer && (
+        <a className="skip-code" href="#workspace-code" onClick={(event) => {
+          event.preventDefault(); // Keep the current hash route and watch selection.
+          const code = document.getElementById("workspace-code");
+          (code?.querySelector<HTMLElement>('[tabindex="0"][role="option"]') ?? code)?.focus();
+        }}>Skip to the code</a>
+      )}
       <TopBar shared={shared} apps={apps} me={me} view={view} backLabel={backLabel} onBack={onBack}
         onPickApp={(next) => { setApp(next); go({ name: "home" }); }}
         menuOpen={menu} onMenu={() => (menu ? closeLayer() : openLayer("menu"))}

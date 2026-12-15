@@ -125,7 +125,7 @@ export function CodeBox(p: Props) {
     const target = box.current?.querySelector(".crow.hot, .crow.wline");
     if (target && box.current) box.current.scrollTop = Math.max(0, (target as HTMLElement).offsetTop - box.current.clientHeight / 2);
   }, [shown, p.lines.length]);
-  if (p.lines.length === 0) return <div className="codebox"><div className="empty">{p.empty}</div></div>;
+  if (p.lines.length === 0) return <div className="codebox" id="workspace-code" tabIndex={-1}><div className="empty">{p.empty}</div></div>;
 
   const run = p.run;
   const simple = shortClass(p.className).split("$")[0];
@@ -144,7 +144,7 @@ export function CodeBox(p: Props) {
   }
 
   return (
-    <div className="codebox" ref={box} role="listbox" aria-multiselectable="true" onKeyDown={p.onKey}
+    <div className="codebox" id="workspace-code" ref={box} role="listbox" aria-multiselectable="true" onKeyDown={p.onKey}
       aria-label="Source code. Tab goes to a line. Up and Down move between lines, Space selects the line, Shift with Up or Down takes a block, Enter goes to the watch bar.">
       {p.lines.map((line) => {
         const n = line.n;

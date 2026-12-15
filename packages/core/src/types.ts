@@ -21,6 +21,8 @@ export interface Probe {
   ttl?: number;
   /** The condition the watch was started with, empty when there is none. */
   when?: string;
+  /** Target agent IDs; omitted or empty targets every instance of the application. */
+  instances?: string[];
   agents: AgentState[];
 }
 

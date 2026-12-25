@@ -59,7 +59,7 @@ export function flagOf(name: string, value: string, hiddenNames: string[], pytho
     return { word: "hidden", tone: "hidden", link: true, note: listed ? "The name " + name + " is on the hidden names list. " : "A rule in Settings hides this value. " };
   }
   if (/^[\w$.]+\(not read\)$/.test(value)) return { word: "never read", tone: "unread", note: "This is a type of your own code. Reading it could run your code, for example a database query, so Lupa never opens it." };
-  if (value === "<unreadable>") return { word: "never read", tone: "unread", note: "Java does not allow Lupa to look inside it." };
+  if (value === "<unreadable>" || /^[\w$.]+\(unreadable\)$/.test(value)) return { word: "never read", tone: "unread", note: "Java does not allow Lupa to look inside it." };
   if (value === "<changed while it was read>") return { word: "try the next run", tone: "retry", note: "Another thread was changing it. Not permanent." };
   if (/^[A-Za-z_$][\w$]*@[0-9a-f]{1,8}$/.test(value)) return { word: "depth limit", tone: "depth" };
   const text = /^"([\s\S]*)\.\.\."$/.exec(value);

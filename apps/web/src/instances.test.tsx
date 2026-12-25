@@ -49,6 +49,10 @@ describe("whether the file is the one that runs", () => {
     expect(matchesSource([method("g", 2), method("f.<lambda>", 2)], lines)).toBe(false);
     expect(matchesSource([method("<lambda>", 2)], lines)).toBeNull();
   });
+  it("knows the body of a class, which an older Python agent lists as a function", () => {
+    expect(matchesSource([method("Node", 2)], ["class Node:", "    pass"])).toBe(true);
+    expect(matchesSource([method("Node", 2)], ["class Nodes:", "    pass"])).toBe(false);
+  });
 });
 
 describe("a method too long for one watch", () => {

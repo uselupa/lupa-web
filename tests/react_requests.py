@@ -489,7 +489,7 @@ with Stack(server_port=SERVER, web_port=WEB, extra_server_args=["--agent-key", K
     except Exception:
         print("DEBUG", pg.inner_text("section[aria-label='Send this request again']").replace("\n", " | "))
         raise
-    s.check("The target did not answer: ConnectException" in pg.inner_text(".rq-result"), "a closed port: Target did not answer, with the reason")
+    s.check("The target did not answer: connection refused" in pg.inner_text(".rq-result"), "a closed port: Target did not answer, with the reason")
     pg.click("button:has-text('Back to the request')")
     # the order of the Back steps
     pg.go_back()

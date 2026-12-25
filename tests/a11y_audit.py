@@ -34,18 +34,7 @@ SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else No
 if SHOTS: os.makedirs(SHOTS, exist_ok=True)
 
 # Findings that are known and belong to another file. Each: (check, screen regex, text regex, where to fix it). Empty when there are none.
-KNOWN: list = [
-    ("contrast", r"^Sign-in", r"edge 0px", "SignIn.tsx / app.css `.door input` (line 808): border 1px solid var(--line) is 1.43 : 1 on the panel; use var(--edge)"),
-    ("contrast", r"^Code, a line selected", r"input\.whenfield", "LineControl.tsx / app.css (the `input.whenfield` field inside `.linectl`): its edge is var(--line), 1.55 : 1; use `.linectl input.whenfield { border-color: var(--edge) }`"),
-    ("contrast", r".", r"input#find", "Shell.tsx / app.css line 599 `.top .finder input { border-color: var(--line) }` is 1.55 : 1 on the top bar; use var(--edge)"),
-    ("contrast", r"^Request storage", r"input in div\.rq-limit", "Requests parts / app.css line 1203 `.rq-limit input { border-color: var(--line) }`; use var(--edge)"),
-    ("contrast", r"^Requests", r"input in div\.rq-find", "Requests.tsx / app.css line 1116 `.rq-find input[type=search] { border-color: var(--line) }`; use var(--edge)"),
-    ("contrast", r"^Send again", r"select in span\.rq-pickrow", "RequestSend.tsx / app.css line 1180 `.rq-pickrow select { border-color: var(--line) }`; use var(--edge)"),
-    ("contrast", r"^Request open", r"b\.mono\.rtag", "RequestDetail.tsx / app.css line 428 `.rfl .rtag { opacity: .8 }` takes the ERROR tag under 4.5 : 1 (4.24 light, 4.4 dark); remove the opacity"),
-    ("name", r"^Requests", r"rq-row", "Requests.tsx line 95: the focusable role=row has no name; add aria-label like \"GET /orders/7, 1400 ms, 2 min ago\" (result, method, address, took, when)"),
-    ("ring", r".", r"input#find", "Shell.tsx / app.css line 95 `.finder input:focus { box-shadow: 0 0 0 3px rgba(255,107,74,.25); outline: 0 }`: 1.5 : 1; add `.finder input:focus-visible { outline: 2px solid var(--val); outline-offset: 2px }`"),
-    ("ring", r"^Home", r"input#home-find", "Home.tsx / app.css line 130 and 761 `.finder.big input` (box-shadow none, border brand): 2.2 to 2.8 : 1; same gold outline on :focus-visible"),
-]
+KNOWN: list = []
 
 # ---------------------------------------------------------------------------------------------------------------- in-page code
 JS_COMMON = r"""

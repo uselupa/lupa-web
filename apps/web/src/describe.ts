@@ -122,7 +122,7 @@ export function matchesSource(methods: Method[], lines: string[]): boolean | nul
     if (m.name.startsWith("new ") || m.name.includes("$") || own.startsWith("<")) continue;
     checked++;
     let found = false;
-    for (let l = m.line; l >= Math.max(1, m.line - 8) && !found; l--) found = (lines[l - 1] || "").includes(own + "(");
+    for (let l = m.line; l >= Math.max(1, m.line - 8) && !found; l--) found = (lines[l - 1] || "").includes(own + "(") || new RegExp("^\\s*class " + own.replace(/\W/g, "\\$&") + "\\b").test(lines[l - 1] || "");
     if (!found) wrong++;
   }
   return checked === 0 ? null : wrong === 0;

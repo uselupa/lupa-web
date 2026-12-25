@@ -92,6 +92,8 @@ with Stack(7705 + _n, 8105 + _n) as s:
     pg.goto(s.web + "#/"); pg.wait_for_selector(".homecards")
     pg.goto(s.web + "#/class/demo.OrderService"); pg.wait_for_selector(".crow", timeout=15000)
     pg.goto(s.web + "#/"); pg.wait_for_selector(".pickup .pick", timeout=10000)
+    # the page asks for the watches every four seconds, so the newest one can be a moment late
+    pg.wait_for_function("document.querySelector('.pickup .pick').innerText.includes('line 26')", timeout=10000)
     t = text(pg, ".pickup .pick")
     s.check("OrderService" in t and "Last opened." in t and "Your watch on line 26" in t, "pick-up row: class, last opened, own newest watch (%r)" % t)
     pg.click(".pickup .pick"); pg.wait_for_function("location.hash.includes('class/demo.OrderService')")

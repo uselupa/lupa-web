@@ -52,7 +52,7 @@ const NO_CONNECT = "You can only look, so connecting is off. Ask an administrato
 const SAYS: Record<string, string> = { capturing: "has values", waiting: "is waiting for your code to run", ready: "is ready, nothing has run through it yet", problem: "has a problem", finished: "is finished" };
 
 /** "Your watch on line 49 has values." for the newest watch this person has on the class, or "" when they have none. */
-const byStart = (a: Probe, b: Probe) => (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+const byStart = (a: Probe, b: Probe) => (Date.parse(a.createdAt ?? "") || 0) - (Date.parse(b.createdAt ?? "") || 0) || a.id.localeCompare(b.id, undefined, { numeric: true });
 
 function watchSentence(probes: Probe[], app: string, className: string, me: string): string {
   const own = probes.filter((p) => p.app === app && p.class === className && p.createdBy === me).sort(byStart);

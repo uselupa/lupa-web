@@ -15,7 +15,7 @@ import { RunsPanel } from "./RunsPanel";
 import { Inspector } from "./Inspector";
 import { remember } from "./recent";
 import { nameInstances } from "./instances";
-import { CASE_LINE, IF_LINE, LAMBDA_LINE, ago, bare, lineCounts, methodAt, span, spelled, stopsIn } from "./describe";
+import { longAround, matchesSource, CASE_LINE, IF_LINE, LAMBDA_LINE, ago, bare, lineCounts, methodAt, span, spelled, stopsIn } from "./describe";
 
 interface Props {
   app: string;
@@ -122,15 +122,7 @@ export function ClassView({ app, className, watchId, me, probes, apps, onOpen, o
   }, [runs, run]);
   const same = (() => {
     if (!source?.found || !outline?.methods) return null;
-    let checked = 0, wrong = 0;
-    for (const m of outline.methods) {
-      if (m.name.startsWith("new ") || m.name.includes("$") || m.name.startsWith("<")) continue;
-      const nm = m.name.split(".").pop() as string; checked++;
-      let found = false;
-      for (let l = m.line; l >= Math.max(1, m.line - 8) && !found; l--) found = (source.lines[l - 1] || "").includes(nm + "(");
-      if (!found) wrong++;
-    }
-    return checked === 0 ? null : wrong === 0;
+    return matchesSource(outline.methods, source.lines);
   })();
   const commitNote = (ok: boolean) => {
     const here0 = source?.commit || "", running = (source?.running || []).join(", ");
@@ -361,7 +353,7 @@ export function ClassView({ app, className, watchId, me, probes, apps, onOpen, o
           unsure={open && run && run.kind === "mth" && heldBy ? { from: heldBy.line, to: Math.max(heldBy.end, heldBy.line), line: open.line, method: wholeMethod ? bare(wholeMethod.name) : null } : null}
           onWatchMethod={wholeMethod ? () => start({ kind: "line", line: wholeMethod.line, endLine: wholeMethod.end, expr: [] }) : undefined} />
         {sel && (
-          <LineControl sel={sel} python={python} write={me.write} method={method} inputRef={inputRef}
+          <LineControl sel={sel} python={python} write={me.write} method={method} long={sel.from === sel.to && !method ? longAround(holder(sel.from), sel.from) : null} inputRef={inputRef}
             onWhen={(value) => setSel((s) => (s ? { ...s, when: value } : s))} onStart={start} onCancel={() => { setSel(null); focusRow(kb || sel.from); }}
             existing={here.find((p) => p.kind !== "exception" && !state(p).done && mine(p) && p.line === sel.from && (p.endLine || p.line) === (sel.to > sel.from ? sel.to : p.line)) ?? null}
             onOpenExisting={(p) => { setSel(null); onOpen(className, p.id); }} />

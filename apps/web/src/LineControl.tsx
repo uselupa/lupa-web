@@ -10,6 +10,8 @@ interface Props {
   python: boolean;
   write: boolean;
   method: Method | null;
+  /** For a method too long to watch whole: the lines around the chosen one. */
+  long?: { name: string; line: number; end: number; lines: number } | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onWhen(value: string): void;
   onStart(body: Record<string, unknown>): void;
@@ -18,7 +20,7 @@ interface Props {
   onOpenExisting?(p: Probe): void;
 }
 
-export function LineControl({ sel, python, write, method, inputRef, onWhen, onStart, onCancel, existing, onOpenExisting }: Props) {
+export function LineControl({ sel, python, write, method, long, inputRef, onWhen, onStart, onCancel, existing, onOpenExisting }: Props) {
   const block = sel.to > sel.from;
   const local = useRef<HTMLInputElement | null>(null);
   const field = inputRef ?? local;
@@ -91,8 +93,14 @@ export function LineControl({ sel, python, write, method, inputRef, onWhen, onSt
             Watch the whole method{method.name ? " " + method.name.split(".").pop() : ""}, lines {method.line} to {method.end} (values at every line)
           </button>
         )}
+        {!method && long && (
+          <button type="button" className="small" disabled={!write} onClick={() => withWhen({ kind: "line", line: long.line, endLine: long.end, expr: [] })}>
+            Watch lines {long.line} to {long.end}, around this one (values at every line)
+          </button>
+        )}
         <button type="button" className="small" onClick={onCancel}>Cancel (Esc)</button>
       </div>
+      {!method && long && <span className="linehead2">{long.name + " has " + long.lines + " lines and one watch takes at most 60, so the whole method cannot be watched at once."}</span>}
     </div>
   );
 }

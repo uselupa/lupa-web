@@ -91,7 +91,7 @@ class Stack:
         self.browser = self.pw.chromium.launch(executable_path=os.environ.get("LUPA_CHROME") or shutil.which("google-chrome"), args=["--no-sandbox"])
         self.page = self.browser.new_page(viewport={"width": 1440, "height": 900})
         self.page.add_init_script("localStorage.setItem('lupa.server', '%s')" % self.server)
-        self.page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
+        self.page.on("console", lambda m: self.errors.append(m.text + " " + (m.location or {}).get("url", "")) if m.type == "error" else None)
         self.page.on("pageerror", lambda e: self.errors.append("pageerror " + str(e)))
         return self
 

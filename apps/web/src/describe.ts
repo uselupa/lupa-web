@@ -100,6 +100,34 @@ export function span(seconds: number): string {
 }
 
 /** A line of source that hands over a lambda ("x -> ...", "(a, b) -> ..."). */
+/** One watch takes at most this many lines after its first. */
+const MOST = 60;
+
+/** For a method too long for one watch: the lines around the chosen one, inside the method. Null when the whole method fits. */
+export function longAround(method: Method | null, line: number): { name: string; line: number; end: number; lines: number } | null {
+  if (!method || method.end - method.line <= MOST) return null;
+  const from = Math.min(Math.max(method.line, line - 29), method.end - 59);
+  return { name: bare(method.name), line: from, end: from + 59, lines: method.end - method.line + 1 };
+}
+
+/**
+ * True when every method the running program has is written in the file near the line it is on, false when one is not,
+ * null when there is nothing to compare. What has no name of its own in the source (a lambda, a constructor, a method
+ * made by the compiler) says nothing about the file and is left out.
+ */
+export function matchesSource(methods: Method[], lines: string[]): boolean | null {
+  let checked = 0, wrong = 0;
+  for (const m of methods) {
+    const own = m.name.split(".").pop() as string;
+    if (m.name.startsWith("new ") || m.name.includes("$") || own.startsWith("<")) continue;
+    checked++;
+    let found = false;
+    for (let l = m.line; l >= Math.max(1, m.line - 8) && !found; l--) found = (lines[l - 1] || "").includes(own + "(");
+    if (!found) wrong++;
+  }
+  return checked === 0 ? null : wrong === 0;
+}
+
 /** A line that opens an if, so it can be said whether the run went in. */
 export const IF_LINE = /^\s*(\}\s*else\s+)?if\b.*\{\s*$/;
 /** "case 1 -> …" has an arrow but no lambda. */

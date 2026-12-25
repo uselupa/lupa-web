@@ -1,14 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./lupa";
+import { details, did as doing } from "./historyWords";
 
 interface AuditRow { time: string; user: string; action: string; detail: string }
-
-const words: Record<string, string> = {
-  "probe.create": "started watching", "probe.delete": "stopped watching", "events.read": "looked at captured values",
-  "account.create": "added a person", "account.delete": "removed a person", "masking.update": "changed what is hidden",
-  "account.password": "changed a password", "app.connect": "connected a program", "app.disconnect": "disconnected a program",
-  "session.open": "signed in", "session.refused": "gave a wrong password", "session.locked": "is locked out"
-};
 
 /** What each filter shows. "Settings" is what changes how Lupa is set up: names, people, programs, request storage. */
 const FILTERS = [
@@ -89,7 +83,7 @@ export function HistoryOverlay({ to, onClose }: { to: string; onClose(): void })
   const counts = useMemo(() => FILTERS.map(([, , test]) => (audit ? audit.filter((row) => (test as (a: string) => boolean)(row.action)).length : 0)), [audit]);
   const test = FILTERS.find((f) => f[0] === filter)![2] as (a: string) => boolean;
   const needle = person.trim().toLowerCase();
-  const shown = audit ? audit.filter((row) => test(row.action) && (!needle || (row.user + " " + row.detail + " " + (words[row.action] || row.action)).toLowerCase().includes(needle))) : null;
+  const shown = audit ? audit.filter((row) => test(row.action) && (!needle || (row.user + " " + details(row.action, row.detail) + " " + doing(row.action)).toLowerCase().includes(needle))) : null;
 
   // The rows are one Tab stop: the row that is current. Up, Down, Home, End, PageUp and PageDown move inside the list.
   const at = shown ? Math.max(0, Math.min(stop, shown.length - 1)) : 0;
@@ -132,13 +126,14 @@ export function HistoryOverlay({ to, onClose }: { to: string; onClose(): void })
             <div className="hxo-rows" role="list" aria-label="History" ref={rows} onKeyDown={move}>
               {!shown ? <div className="ac-none">Loading…</div> : shown.length === 0 ? <div className="ac-none">{audit && audit.length ? "Nothing in this list." : "Nothing is recorded yet."}</div> : shown.map((row, index) => {
                 const when = clock(row.time);
-                const did = words[row.action] || row.action;
+                const did = doing(row.action);
+                const what = details(row.action, row.detail);
                 return (
-                  <div className="hxo-row" role="listitem" tabIndex={index === at ? 0 : -1} data-i={index} onFocus={() => setStop(index)} key={index} aria-label={(when.day ? when.day + " " : "") + when.time + ", " + row.user + ", " + did + ", " + row.detail}>
+                  <div className="hxo-row" role="listitem" tabIndex={index === at ? 0 : -1} data-i={index} onFocus={() => setStop(index)} key={index} aria-label={(when.day ? when.day + " " : "") + when.time + ", " + row.user + ", " + did + ", " + what}>
                     <span className="hxo-time mono"><span>{when.time}</span>{when.day && <span className="tiny" data-tiny="">{when.day}</span>}</span>
                     <b className="hxo-who">{row.user}</b>
                     <span className="hxo-did">{did}</span>
-                    <span className="hxo-detail mono" title={row.detail}>{row.action.startsWith("session.") ? row.detail.replace(/^(too many )?wrong passwords?,? /, "") : row.detail}</span>
+                    <span className="hxo-detail" title={what}>{what}</span>
                   </div>
                 );
               })}

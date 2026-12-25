@@ -68,8 +68,8 @@ export function ClassView({ app, className, watchId, me, probes, onOpen, onShow,
     api.get<Source>("/source?" + query).then((s) => live && setSource(s)).catch(() => live && setSource({ connected: false, lines: [] }));
     (async () => {
       for (let attempt = 0; attempt < 10 && live; attempt++) {
-        try {
-          const o = await api.get<Outline>("/describe?" + query);
+        try {   // while the page still opens no application is known, and there is nobody to ask
+          const o = app ? await api.get<Outline>("/describe?" + query) : null;
           if (o && !o.pending) { if (live) setOutline(o); return; }
         } catch (failure) { if (live) setOutline({ error: (failure as Error).message }); return; }
         await new Promise((r) => setTimeout(r, 900));

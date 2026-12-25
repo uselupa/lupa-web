@@ -322,10 +322,7 @@ export function StoragePage({ c, info }: { c: C; info: Req }) {
   const save = async (which: string, body: Record<string, unknown>) => {
     setBusy(which); setProblem(""); setSaved("");
     try {
-      // The server takes the limit of requests a minute on its own, apart from the other two.
-      const { perMinute, ...rest } = body;
-      if (Object.keys(rest).some((key) => key !== "app")) await sendSettings(rest);
-      if (perMinute !== undefined) await sendSettings({ app: c.app, perMinute });
+      await sendSettings(body);
       await c.load();
       setSaved(which);
     } catch (failure) { setProblem((failure as Error).message); await c.load(); }

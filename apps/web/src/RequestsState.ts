@@ -94,9 +94,9 @@ export function useRequests(props: Shared) {
     if (!app) return;
     const mine = ++seq.current;
     const since = f.within ? "&since=" + encodeURIComponent(new Date(Date.now() - Number(f.within)).toISOString()) : "";
-    // A status number typed in the search box ("500") is matched here; the server searches the address.
+    // A status number typed in the search box ("500") means that status. The server also finds it in addresses, so those are left out here.
     const code = /^[1-5][0-9][0-9]$/.test(f.q.trim()) ? f.q.trim() : "";
-    const base = "app=" + encodeURIComponent(app) + "&limit=" + want.current + (f.method ? "&method=" + f.method : "") + (f.q && !code ? "&q=" + encodeURIComponent(f.q) : "") + since;
+    const base = "app=" + encodeURIComponent(app) + "&limit=" + want.current + (f.method ? "&method=" + f.method : "") + (f.q ? "&q=" + encodeURIComponent(f.q.trim()) : "") + since;
     try {
       const settings = await api.get<Req>("/requests/settings?app=" + encodeURIComponent(app));
       let rows: Req[];

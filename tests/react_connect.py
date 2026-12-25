@@ -240,8 +240,10 @@ with Stack(server_port=7623, web_port=8084, demo=False) as s:
         s.check("Pick a program that is already running. Nothing restarts." in first.inner_text() and "You can only look, so connecting is off. Ask an administrator for the role Can look and change watches." in first.inner_text(), "reader: On this machine says what is off, in the board's words: %r" % first.inner_text().replace("\n", " | "))
         s.check(first.bounding_box()["height"] < 230, "reader: the card is a few lines, not a large box (%d px high)" % first.bounding_box()["height"])
         pg.screenshot(path=SHOTS + "test-viewonly-apps.png")
-        # the browser logs the server's expected 403 for /discover as a console error: not a page fault
-        s.errors[:] = [e for e in s.errors if "403" not in e]
+        asked = []
+        pg.on("request", lambda r: asked.append(r.url) if "/discover" in r.url else None)
+        pg.wait_for_timeout(5000)
+        s.check(not asked and not [e for e in s.errors if "403" in e], "reader: the page does not ask for the list of programs")
     finally:
         try: os.killpg(demo.pid, signal.SIGTERM)
         except Exception: pass

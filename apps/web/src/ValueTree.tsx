@@ -84,10 +84,10 @@ function HideButton({ name, me, setStatus, onHead }: { name: string; me: Me; set
   const hide = async () => {
     setSaving(true); setFailed(false);
     try {
-      const rules = await api.get<{ names: string[]; bodyNames: string[]; showOnly: unknown; shapes: unknown }>("/settings/masking");
+      const rules = await api.get<{ names: string[]; bodyNames: string[]; showOnly: unknown }>("/settings/masking");
       const names = Array.from(new Set(rules.names.concat(name)));
       const body = Array.from(new Set(rules.bodyNames.concat(name)));
-      await api.send("/settings/masking", "POST", { names, bodyNames: body, showOnly: rules.showOnly, shapes: rules.shapes });
+      await api.send("/settings/masking", "POST", { names, bodyNames: body, showOnly: rules.showOnly });
       setAsking(false);
       setStatus("\"" + name + "\" is hidden from now on.");
     } catch { setFailed(true); }

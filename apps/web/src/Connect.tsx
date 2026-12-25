@@ -188,12 +188,18 @@ export function Connect({ apps, probes, me, go, setStatus, refresh }: Shared) {
   appsRef.current = apps;
   const agentCard = useRef<HTMLDivElement>(null);
 
+  const mayList = me.write;
   const loadFound = useCallback(async (): Promise<Found> => {
     let next: Found;
+    if (!mayList) {   // the programs of a machine are not for people who can only look, so they are not asked for
+      next = { refused: "You can only look.", processes: [] };
+      if (live.current) setFound(next);
+      return next;
+    }
     try { next = await api.get<Found>("/discover"); } catch (failure) { next = { refused: (failure as Error).message, processes: [] }; }
     if (live.current) setFound(next);
     return next;
-  }, []);
+  }, [mayList]);
 
   // Looks for running programs now, and again every few seconds while this screen is open.
   useEffect(() => {

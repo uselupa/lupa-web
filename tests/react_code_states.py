@@ -66,6 +66,7 @@ with Stack(server_port=PORT, web_port=PORT + 10000) as s:
     s.check(pg.evaluate("document.activeElement.getAttribute('role')") == "option", "a line is an option of the list of lines")
     for _ in range(4):
         pg.keyboard.press("ArrowDown")
+    pg.wait_for_timeout(200)   # the focus follows with the next drawing
     s.check(pg.evaluate("document.activeElement.dataset.n") == "5", "Down moves the focus to line 5")
     pg.keyboard.press("ArrowUp")
     s.check(pg.evaluate("document.activeElement.dataset.n") == "4", "Up moves it back to line 4")

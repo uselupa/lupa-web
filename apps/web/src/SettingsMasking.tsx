@@ -2,14 +2,8 @@ import { useRef, useState, type FormEvent } from "react";
 import { api } from "./lupa";
 import { OffButton } from "./ReadOnly";
 
-export interface Rules { names: string[]; bodyNames: string[]; showOnly?: unknown; shapes: Record<string, boolean>; defaults: { names: string[]; bodyNames: string[]; shapes: Record<string, boolean> } }
+export interface Rules { names: string[]; bodyNames: string[]; showOnly?: unknown; defaults: { names: string[]; bodyNames: string[] } }
 const merged = (rules: { names: string[]; bodyNames: string[] }) => Array.from(new Set(rules.names.concat(rules.bodyNames)));
-
-/** The six shapes the server can hide, in the board's order (two columns, left to right). */
-const SHAPES: [string, string][] = [
-  ["email", "E-mail addresses"], ["phone", "Phone numbers"], ["card", "Payment card numbers"], ["iban", "Bank account numbers (IBAN)"],
-  ["token", "Web tokens and Bearer or Basic credentials"], ["urlLogin", "Name and password inside a web address"]
-];
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((item, i) => item === b[i]);
 
@@ -69,7 +63,6 @@ export function SettingsMasking({ admin, write, rules, failure, onRules }: { adm
   const [bad, setBad] = useState(false);
   const [saving, setSaving] = useState(false);
   const names = rules ? draft ?? merged(rules) : [];
-  // This server hides by name only: the shapes are sent back exactly as the server has them, so Save never pretends to change them.
   const dirty = Boolean(rules) && draft !== null && !same(draft, merged(rules!));
   const why = write ? "Changing what is hidden is for administrators: people who can see every application." : "You can only look. Changing what is hidden needs the role Can look and change watches.";
   const changed = (text = "Not saved yet.") => { setNote(text); setBad(false); };
@@ -94,7 +87,7 @@ export function SettingsMasking({ admin, write, rules, failure, onRules }: { adm
                   <button type="button" className="st-savebtn" id="mask-save" disabled={!dirty || saving} onClick={async () => {
                     setSaving(true);
                     try {
-                      const saved = await api.send<Rules>("/settings/masking", "POST", { names, bodyNames: names, showOnly: rules.showOnly, shapes: rules.shapes });
+                      const saved = await api.send<Rules>("/settings/masking", "POST", { names, bodyNames: names, showOnly: rules.showOnly });
                       onRules({ ...saved, defaults: saved.defaults ?? rules.defaults }); setDraft(null);
                       changed("Saved. Connected applications pick it up within a few seconds.");
                     } catch (failureNow) { setBad(true); setNote((failureNow as Error).message); }
@@ -109,21 +102,6 @@ export function SettingsMasking({ admin, write, rules, failure, onRules }: { adm
           </>
         )}
       </section>
-      {rules && (
-        <section className="ac-card setpart st-shapes" aria-label="Hide by shape">
-          <h2>Hide by shape <span className="ap-new">New</span></h2>
-          <p className="st-lead">The server can also hide values by how they look.</p>
-          <p className="st-lead st-byname" id="shape-why" role="note"><b>This server hides by name only.</b> The six switches are shown so you can see what a newer server will offer. They cannot be changed here.</p>
-          <div className="st-switches">
-            {SHAPES.map(([id, text]) => (
-              <label className="st-switch" key={id}>
-                <button type="button" role="switch" aria-checked={Boolean(rules.shapes[id])} aria-label={text} aria-describedby="shape-why" disabled data-shape={id}><i aria-hidden="true" /></button>
-                <span>{text}</span>
-              </label>
-            ))}
-          </div>
-        </section>
-      )}
     </>
   );
 }

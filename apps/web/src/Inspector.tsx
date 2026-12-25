@@ -14,10 +14,10 @@ function useHidden(): { names: string[]; none: boolean } | null {
   const [rules, setRules] = useState<{ names: string[]; none: boolean } | null>(null);
   useEffect(() => {
     let live = true;
-    api.get<{ names?: string[]; bodyNames?: string[]; shapes?: Record<string, boolean> }>("/settings/masking").then((r) => {
+    api.get<{ names?: string[]; bodyNames?: string[] }>("/settings/masking").then((r) => {
       if (!live) return;
       const names = Array.from(new Set((r.names ?? []).concat(r.bodyNames ?? [])));
-      setRules({ names, none: names.length === 0 && !Object.values(r.shapes ?? {}).some(Boolean) });
+      setRules({ names, none: names.length === 0 });
     }).catch(() => {});
     return () => { live = false; };
   }, []);

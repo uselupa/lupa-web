@@ -22,6 +22,7 @@ with sync_playwright() as pw:
         page.on("pageerror",lambda e: errors.append(str(e)))
         page.goto(base + "/#/class/demo.Order")
         page.locator(".crow").first.wait_for()
+        page.wait_for_url("**/*app=demo")  # the page adds the application to the address
         url=page.url
         before = page.get_by_role("link", name="Skip to the code").bounding_box()
         assert before and before["y"] + before["height"] <= 0
@@ -33,7 +34,7 @@ with sync_playwright() as pw:
         assert page.evaluate("document.activeElement.matches('.codebox [role=option]')")
         assert page.url==url
         page.keyboard.press("ArrowDown")
-        assert page.evaluate("document.activeElement.dataset.n")=="2"
+        page.wait_for_function("document.activeElement.dataset.n === '2'", timeout=3000)
         page.goto(base+"/#/")
         page.locator(".home").first.wait_for()
         assert page.get_by_text("Skip to the code",exact=True).count()==0

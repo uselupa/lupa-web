@@ -63,6 +63,12 @@ describe("one rule for runs on every screen", () => {
     expect(countedRuns(block, 0, 0)).toBeNull();
     expect(countedRuns(probe({ hits: 5 }), 5, 5)).toBeNull();
   });
+  it("a list takes the runs from the server, so it says them before the watch was opened", () => {
+    expect(countWords(probe({ id: "p77", hits: 352, line: 10, endLine: 16, runs: 48 }))).toBe("48 runs");
+    expect(countWords(probe({ id: "p77", hits: 352, line: 10, endLine: 16, runs: 48 }), null)).toBe("352 line hits");
+    expect(countWords(probe({ id: "p78", hits: 352, line: 12, runs: 48 }))).toBe("352 captures");
+  });
+
   it("says line hits when the server holds 259 of 917 line hits", () => {
     const block = probe({ endLine: 10, hits: 917 });
     expect(countedRuns(block, 22, 259)).toBeNull();

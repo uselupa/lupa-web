@@ -20,14 +20,58 @@ export const codeChanged = (probe: Probe): boolean => probe.ended === "changed";
 
 export interface WatchState { key: string; word: string; text: string; done?: boolean; say?: boolean }
 
+/** The line that is really watched when the chosen one holds no code (a comment, a declaration), or null. */
+export function movedTo(probe: Probe): number | null {
+  for (const agent of probe.agents) {
+    const found = /line (\d+) has no code; watching line (\d+)/.exec(agent.note || "");
+    if (found) return Number(found[2]);
+  }
+  return null;
+}
+
+/** "Line 17 has no code, so line 19 is watched.", or "" when the chosen line itself is watched. */
+export function movedWords(probe: Probe): string {
+  const to = movedTo(probe);
+  return to === null ? "" : "Line " + probe.line + " has no code, so line " + to + " is watched.";
+}
+
+/** What the agent says about a watch and no other sentence on the screen says, for example that the class was built without -g. */
+export function agentNotes(probe: Probe): string[] {
+  const said = /^(watching |line \d+ has no code|class is not loaded|module is not loaded|the (watch|probe) (applies|starts)|the method |The condition '|removed on the agent|this instance runs other code)/;
+  const parts = probe.agents.filter((agent) => agent.status !== "FAILED" && agent.status !== "LINE_NOT_FOUND")
+    .flatMap((agent) => (agent.note || "").split("; ")).map((part) => part.trim()).filter((part) => part && !said.test(part));
+  return [...new Set(parts)].map((part) => part[0].toUpperCase() + part.slice(1) + (/[.!?]$/.test(part) ? "" : "."));
+}
+
+/** Why the watch never worked: the line has no code, the agent refused it, or its condition cannot be read. Null when none of these. */
+function refusal(probe: Probe): WatchState | null {
+  if (probe.agents.some((agent) => agent.status === "LINE_NOT_FOUND")) {
+    return { key: "problem", word: "Problem", done: true, say: true, text: "There is no code on line " + probe.line + ". This file may differ from what is running." };
+  }
+  const failed = probe.agents.find((agent) => agent.status === "FAILED");
+  if (failed) {
+    return { key: "problem", word: "Problem", done: true, say: true, text: "Could not be applied: " + (failed.note || "the application refused the change") + "." };
+  }
+  return null;
+}
+
 export function state(probe: Probe): WatchState {
   const statuses = probe.agents.map((agent) => agent.status);
-  const failed = probe.agents.find((agent) => agent.status === "FAILED");
-  const moved = probe.agents.map((agent) => agent.note || "").find((note) => note.includes("watching line"));
+  const moved = movedWords(probe);
+  const warned = probe.agents
+    .map((agent) => agent.note || "")
+    .map((note) => note.split("; ").find((part) => part.startsWith("The condition '")))
+    .find(Boolean);
   if (codeChanged(probe)) {
     return { key: "finished", word: "Code changed", done: true, say: true, text: "The application now runs other code on these lines, so the watch has ended." };
   }
   if (probe.status === "EXPIRED") {
+    // A watch that never worked did not "run out of time": the reason stays, also after its time is over.
+    if (probe.hits === 0) {
+      const refused = refusal(probe);
+      if (refused) return refused;
+      if (warned) return { key: "problem", word: "Check the condition", done: true, say: true, text: warned + "." };
+    }
     return { key: "finished", word: "Finished", done: true, text: probe.hits === 0 ? "Nothing ran through it." : probe.ended === "limit" ? "It captured what it was asked to." : "Its time ran out." };
   }
   if (probe.agents.length === 0) {
@@ -37,19 +81,11 @@ export function state(probe: Probe): WatchState {
     // It was in place before; the copies that had it are not connected any more.
     return { key: "waiting", word: "Not connected", say: true, text: "No copy of the application is connected right now, so nothing is captured. The watch goes on by itself when the application is back. Its time keeps running meanwhile." };
   }
-  if (statuses.includes("LINE_NOT_FOUND")) {
-    return { key: "problem", word: "Problem", done: true, say: true, text: "There is no code on line " + probe.line + ". This file may differ from what is running." };
-  }
-  if (failed) {
-    return { key: "problem", word: "Problem", done: true, say: true, text: "Could not be applied: " + (failed.note || "the application refused the change") + "." };
-  }
+  const refused = refusal(probe);
+  if (refused) return refused;
   if (statuses.every((status) => status === "EXPIRED")) {
     return { key: "finished", word: "Finished", done: true, text: "It captured what it was asked to." };
   }
-  const warned = probe.agents
-    .map((agent) => agent.note || "")
-    .map((note) => note.split("; ").find((part) => part.startsWith("The condition '")))
-    .find(Boolean);
   if (warned && probe.hits === 0) return { key: "problem", word: "Check the condition", say: true, text: warned + "." };
   const running = probe.agents.flatMap((agent) => (agent.note || "").split("; ")).find((part) => part.startsWith("the method "));
   if (running && probe.hits === 0) {
@@ -59,7 +95,7 @@ export function state(probe: Probe): WatchState {
     return { key: "waiting", word: "Waiting", say: true, text: "Installed. The application has not run this class yet, so nothing can be shown. Use the application so this code runs, for example call the endpoint that reaches it. The values appear here by themselves." };
   }
   if (probe.hits === 0) {
-    return { key: "ready", word: "Ready", text: moved ? "Ready (" + moved + "). Nothing has run through it yet. Use the application so this code runs." : "Ready. Nothing has run through it yet. Use the application so this code runs." };
+    return { key: "ready", word: "Ready", text: moved ? "Ready. " + moved + " Nothing has run through it yet. Use the application so this code runs." : "Ready. Nothing has run through it yet. Use the application so this code runs." };
   }
   return { key: "capturing", word: "Capturing", text: moved || "Capturing." };
 }

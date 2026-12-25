@@ -80,16 +80,18 @@ with Stack(server_port=7800, web_port=8800, extra_server_args=["--agent-key", KE
 
     # ---- 1. the same number on every screen ----
     before = row_text(pg, "Lines 10 to 16")
-    s.check(("%s line hits" % hits) in before and " runs" not in before, "rail, before opening: line hits, never runs: %r" % before)
+    listed = re.search(r"(\d+) runs", before)
+    s.check(listed and "line hit" not in before, "rail, before opening: the runs, as the server counted them: %r" % before)
     pg.goto(s.web + "#/all"); pg.wait_for_selector(".aw-row", timeout=15000)
     all_before = [t for t in pg.locator(".aw-row").all_inner_texts() if "Lines 10 to 16" in t][0]
-    s.check(("%s line hits" % hits) in all_before and not re.search(r"\d runs", all_before), "All watches, before opening: line hits")
+    s.check(listed and listed.group(0) in all_before and "line hit" not in all_before, "All watches, before opening: the same runs")
     pg.goto(s.web)
     pg.wait_for_selector(".rt-row", timeout=20000)
     pg.locator(".rt-row", has_text="Lines 10 to 16").first.click()
     pg.wait_for_selector(".stepper .capline", timeout=30000)
     m = re.search(r"Run (\d+) of (\d+)", pg.inner_text(".stepper .capline"))
     runs = int(m.group(2))
+    s.check(listed and int(listed.group(1)) == runs, "the list said the same number before the watch was opened: %s and %d" % (listed and listed.group(1), runs))
     s.check(runs < hits and runs > 0, "the panel counts runs from the events: %d runs for %d line hits" % (runs, hits))
     pg.wait_for_timeout(400)
     bar = pg.inner_text(".watchbar")
@@ -102,7 +104,7 @@ with Stack(server_port=7800, web_port=8800, extra_server_args=["--agent-key", KE
     pg.evaluate("location.hash = '#/'"); pg.wait_for_selector(".rt-row", timeout=15000)
     s.check(("%d runs" % runs) in row_text(pg, "Lines 10 to 16"), "the rail still says the runs after another screen")
     pg.reload(); pg.wait_for_selector(".rt-row", timeout=20000)
-    s.check(("%s line hits" % hits) in row_text(pg, "Lines 10 to 16"), "a new page visit does not know the runs: line hits again (a server field would fix it)")
+    s.check(("%d runs" % runs) in row_text(pg, "Lines 10 to 16"), "a new page visit says the same runs")
 
     # ---- 3. banner for a line watch ----
     pg.evaluate("location.hash = '#/class/demo.OrderService/%s'" % ended)

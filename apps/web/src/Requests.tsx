@@ -211,7 +211,6 @@ export function Requests(props: Shared & { setApp?: (app: string) => void; hasAp
               <button type="button" className="rq-morebtn" aria-expanded={moreOpen || more} onClick={() => setMoreOpen(!(moreOpen || more))}>More filters</button>
               {info && <span className="rq-kept">{filters.within === String(DAY) ? Number(info.lastDay ?? 0).toLocaleString("en-GB") + " kept in the last 24 hours" : filters.within === String(HOUR) ? Number(info.lastHour ?? 0).toLocaleString("en-GB") + " kept in the last hour" : info.count.toLocaleString("en-GB") + " kept, for " + info.days + " days"}</span>}
             </div>
-            <p className="rq-p">Filter by status number, and the exact time on each row.</p>
             <div className="rq-more" hidden={!(moreOpen || more)}>
               <div className="rq-morerows">
                 <div><h4>Status</h4>

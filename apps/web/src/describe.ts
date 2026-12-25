@@ -100,6 +100,10 @@ export function span(seconds: number): string {
 }
 
 /** A line of source that hands over a lambda ("x -> ...", "(a, b) -> ..."). */
+/** A line that opens an if, so it can be said whether the run went in. */
+export const IF_LINE = /^\s*(\}\s*else\s+)?if\b.*\{\s*$/;
+/** "case 1 -> …" has an arrow but no lambda. */
+export const CASE_LINE = /^\s*(case|default)\b/;
 export const LAMBDA_LINE = /(\([^()]*\)|\b[A-Za-z_]\w*)\s*->/;
 
 export interface ValueRow { name: string; value: string; line: number; inside: boolean }

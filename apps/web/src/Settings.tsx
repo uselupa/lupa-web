@@ -172,7 +172,7 @@ function PersonRows({ person, me, resetting, removing, onReset, onRemove, onKeep
       <tr>
         <th scope="row">{person.name}</th>
         <td>{person.apps.length ? person.apps.join(", ") : "every application"}</td>
-        <td>{person.write === false ? "can look, cannot change" : ""}</td>
+        <td>{person.write === false ? "look only" : "look and change watches"}</td>
         <td className="st-actions">
           <button type="button" className={self ? "st-self" : ""} disabled={self} aria-label={"Set a new password for " + person.name} aria-expanded={resetting} onClick={onReset}>Set password</button>
           <button type="button" className={self ? "st-self" : ""} disabled={self} aria-label={"Remove " + person.name} onClick={onRemove}>Remove</button>

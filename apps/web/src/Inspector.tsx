@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Probe, Run } from "@lupa/core";
-import { asContainer, asObject, cutSentence, positionWords, state } from "@lupa/core";
+import { agentNotes, movedTo, asContainer, asObject, cutSentence, positionWords, state } from "@lupa/core";
 import { api, type Me } from "./lupa";
 import { ago, canon, span } from "./describe";
 import { ValueTree, unchangedLeaves, type Compare } from "./ValueTree";
@@ -41,6 +41,11 @@ export function HiddenNote() {
 /** A person who can only look: opening values is written to History, and the board says so under the hidden note. */
 export function RecordedNote({ me }: { me: Me }) {
   return me.write ? null : <p className="note recorded">Opening values here is recorded in History.</p>;
+}
+
+/** What the agent itself says about the watch, for example that the class was built without -g, so its variables have no names. */
+export function AgentNotes({ probe }: { probe: Probe }) {
+  return <>{agentNotes(probe).map((text) => <p className="note agentnote" key={text}><b>From the agent:</b> {text}</p>)}</>;
 }
 
 type Noun = "Capture" | "Run" | "Error";
@@ -140,6 +145,7 @@ export function Inspector({ probe, gone, runs, current, me, setStatus, onPick, m
     const s = state(probe);
     const waiting = !s.done && probe.hits === 0;
     const length = probe.ttl ?? Math.max(1, Math.round((new Date(probe.expiresAt).getTime() - Date.now()) / 1000));
+    const line = movedTo(probe) ?? probe.line;
     const where = methodName ? methodName : "this code";
     return (
       <aside className="panel runs inspector values">
@@ -147,9 +153,10 @@ export function Inspector({ probe, gone, runs, current, me, setStatus, onPick, m
         {waiting ? (
           <>
             <p className="waitline"><span className="wdot wait" aria-hidden="true" />No runs yet. This fills in by itself, no refresh.</p>
+            <AgentNotes probe={probe} />
             <h3>Why it can take a while</h3>
-            <div className="reason"><b>{"Nothing has reached line " + probe.line + " yet"}</b><span>{"Line " + probe.line + " only runs when something calls " + where + ". Use your application so it runs."}</span></div>
-            <div className="reason"><b>{where + " may be running right now"}</b><span>{"It has not reached line " + probe.line + " yet. Wait a moment."}</span></div>
+            <div className="reason"><b>{"Nothing has reached line " + line + " yet"}</b><span>{"Line " + line + " only runs when something calls " + where + ". Use your application so it runs."}</span></div>
+            <div className="reason"><b>{where + " may be running right now"}</b><span>{"It has not reached line " + line + " yet. Wait a moment."}</span></div>
             {probe.when && <div className="reason"><b>You set a condition and it has not been true</b><span>{"The condition is " + probe.when + ". Press Stop, then watch again without the condition."}</span></div>}
             <p className="note">{"If nothing runs it for " + span(length) + ", the watch ends by itself."}</p>
           </>
@@ -181,6 +188,7 @@ export function Inspector({ probe, gone, runs, current, me, setStatus, onPick, m
     <aside className="panel runs inspector values">
       {head}
       <Stepper noun="Capture" index={index} count={runs.length} run={current} listed={probe.hits} onMove={(i) => onPick(runs[i])}>
+        <AgentNotes probe={probe} />
         {current.request && <p className="cause">{"Caused by request " + current.request.method + " " + current.request.path + ", " + ago(current.request.time)}</p>}
         {runs.length > 1 && (
           <p className="nextrow">

@@ -1,5 +1,5 @@
 import type { Probe } from "@lupa/core";
-import { countWords, kind, knownGone, plural, state } from "@lupa/core";
+import { countWords, kind, knownGone, movedTo, plural, state } from "@lupa/core";
 import { ago, bare, spelled, stopsIn } from "./describe";
 import type { Method } from "./lupa";
 import { packageOf, simpleName } from "./names";
@@ -42,7 +42,8 @@ export function watchLabel(p: Probe, methods?: Method[] | null): string {
     const whole = methods?.find((m) => m.line === p.line && m.end === last);
     return whole ? "Whole method " + methodName(whole) : "Lines " + p.line + " to " + last;
   }
-  return "Line " + p.line;
+  const to = movedTo(p);
+  return "Line " + p.line + (to === null ? "" : ", watched at " + to);
 }
 
 /** The second line of a row: when the newest value came in, what the watch waits for, or why it did not start. Empty when nothing true can be said. */

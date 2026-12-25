@@ -72,6 +72,14 @@ with Stack(server_port=7860, web_port=8860, extra_server_args=["--agent-key", KE
         rows = got.json()
         route.fulfill(response=got, body=json.dumps(rows[-held:]))
     pg.route(re.compile(r".*/events\?.*"), partial)
+
+    def uncounted(route):
+        # a server that holds only part of the captures does not say how many runs there were
+        if route.request.method != "GET" or not state["cut"]:
+            route.continue_(); return
+        got = route.fetch()
+        route.fulfill(response=got, body=json.dumps([{k: v for k, v in p.items() if k != "runs"} for p in got.json()]))
+    pg.route(re.compile(r".*/probes$"), uncounted)
     pg.goto(s.web); pg.wait_for_selector(".rt-row", timeout=20000)
     pg.locator(".rt-row", has_text="Lines 10 to 16").first.click()
     pg.wait_for_selector(".stepper .capline", timeout=30000)

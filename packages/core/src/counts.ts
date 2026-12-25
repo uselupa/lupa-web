@@ -90,12 +90,13 @@ export const knownGone = (probeId: string): boolean => gone.has(probeId);
 
 /**
  * The words of a list row: "492 captures", "9 runs", "3 errors". For a block whose runs are not counted yet
- * the line hits are named as what they are, so a line hit is never called a run.
+ * the line hits are named as what they are, so a line hit is never called a run. The server counts the runs of a
+ * block while it holds all its captures, so a list says them before the watch was ever opened.
  */
 export function countWords(probe: Probe, runs?: number | null): string {
   const noun = nounOf(probe);
   if (noun === "run") {
-    const n = runs ?? knownRuns(probe);
+    const n = runs !== undefined ? runs : probe.runs ?? knownRuns(probe);
     return n === null || n === undefined ? thousands(probe.hits) + (probe.hits === 1 ? " line hit" : " line hits") : countOf(n, "run");
   }
   return countOf(probe.hits, noun);

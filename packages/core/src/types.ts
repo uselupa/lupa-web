@@ -9,6 +9,8 @@ export interface Probe {
   endLine: number;
   label?: string;
   hits: number;
+  /** For a block: how often it was entered, while the server holds every capture of the watch. An older server does not send it. */
+  runs?: number;
   /** How many captures the watch stops at. */
   maxHits?: number;
   status: string;

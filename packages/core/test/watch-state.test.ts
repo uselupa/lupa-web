@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { state, watchToShow } from "../src";
+import { agentNotes, movedTo, movedWords, state, watchToShow } from "../src";
 import type { Probe } from "../src";
 
 const probe = (over: Partial<Probe>): Probe => ({ id: "p1", app: "shop", class: "x.Y", kind: "line", line: 6, endLine: 0, hits: 5, status: "ACTIVE", expiresAt: "", createdBy: "ayla", agents: [{ status: "ACTIVE" }], ...over });
@@ -32,5 +32,25 @@ describe("the words for a watch", () => {
     expect(said.key).toBe("waiting");
     expect(said.text).toMatch(/^The method run is running now/);
     expect(state(probe({ hits: 1, agents: [{ status: "ACTIVE", note: "" }] })).key).toBe("capturing");
+  });
+  it("says which line is watched when the chosen one holds no code", () => {
+    const moved = probe({ line: 17, agents: [{ status: "ACTIVE", note: "line 17 has no code; watching line 19" }] });
+    expect(movedTo(moved)).toBe(19);
+    expect(movedWords(moved)).toBe("Line 17 has no code, so line 19 is watched.");
+    expect(state({ ...moved, hits: 0 }).text).toMatch(/^Ready\. Line 17 has no code, so line 19 is watched\./);
+    expect(movedWords(probe({}))).toBe("");
+  });
+  it("keeps the reason of a watch that never worked after its time is over", () => {
+    const over = (agent: { status: string; note?: string }) => state(probe({ hits: 0, status: "EXPIRED", agents: [agent] }));
+    expect(over({ status: "FAILED", note: "class has no methods with code" })).toMatchObject({ key: "problem", done: true, text: "Could not be applied: class has no methods with code." });
+    expect(over({ status: "LINE_NOT_FOUND" }).text).toMatch(/^There is no code on line 6/);
+    expect(over({ status: "ACTIVE", note: "The condition 'q > 1' could not be read: there is no q" })).toMatchObject({ key: "problem", word: "Check the condition", done: true });
+    expect(over({ status: "ACTIVE" }).text).toBe("Nothing ran through it.");
+    expect(state(probe({ hits: 3, status: "EXPIRED", agents: [{ status: "ACTIVE" }, { status: "FAILED", note: "x" }] })).key).toBe("finished");
+  });
+  it("hands on what only the agent knows, and nothing that is said elsewhere", () => {
+    const note = "line 6 has no code; watching line 7; class has no local variable names (compile with -g)";
+    expect(agentNotes(probe({ agents: [{ status: "ACTIVE", note }, { status: "ACTIVE", note }] }))).toEqual(["Class has no local variable names (compile with -g)."]);
+    expect(agentNotes(probe({ agents: [{ status: "PENDING", note: "class is not loaded yet; the probe applies when it loads" }] }))).toEqual([]);
   });
 });

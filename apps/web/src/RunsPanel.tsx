@@ -2,7 +2,7 @@ import type { Probe, Run } from "@lupa/core";
 import { linesWithin, partialRuns, partialSentence, plural, state } from "@lupa/core";
 import { compactValue } from "@lupa/core";
 import { ago, lambdaTimes, lineList, valuesByLine } from "./describe";
-import { GoneNote, HiddenNote, RecordedNote, Stepper } from "./Inspector";
+import { AgentNotes, GoneNote, HiddenNote, RecordedNote, Stepper } from "./Inspector";
 import type { Me } from "./lupa";
 
 interface Props {
@@ -26,6 +26,12 @@ interface Props {
   /** Whether the watched block is a whole method. */
   scope?: "method" | "block";
 }
+
+/** "once", "4 times": how often a line ran in one run. A line in a loop reports each time. */
+export const timesRan = (run: Run, line: number): string => {
+  const n = run.frames.filter((f) => f.line === line && !f.lambda).length;
+  return n <= 1 ? "once" : n.toLocaleString("en-GB") + " times";
+};
 
 const unpack = (name: string): string => name.replace(/^([a-z][\w$]*\.)+/, "");
 
@@ -95,8 +101,9 @@ export function RunsPanel({ probe, gone, runs, held, heldOf, current, me, onPick
           <h3>Values by line</h3>
           <p className="note">
             {inside ? "A value read inside a lambda says its line. The others are what the value was before that line ran."
-              : (current.focal ? "Line " + current.focal.line + " ran 1 time in this run. " : "") + "Each value is what it was before that line ran."}
+              : (current.focal ? "Line " + current.focal.line + " ran " + timesRan(current, current.focal.line) + " in this run. " : "") + "Each value is what it was before that line ran."}
           </p>
+          <AgentNotes probe={probe} />
           {rows.length === 0 ? <p className="note">No local variables were visible in this run.</p> : (
             <div className="vtab" role="table" aria-label="Values by line">
               <div className="vrow vhead" role="row"><span role="columnheader">Name</span><span role="columnheader">Value</span><span role="columnheader">Line it was read at</span></div>

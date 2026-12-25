@@ -97,10 +97,15 @@ export function App() {
 
   useEffect(() => applyTheme(themeChoice(mem)), []);
 
-  // Where the person came from, for the Back button.
-  useEffect(() => {
-    if (!sameView(shown.current, view)) { setFrom(shown.current); shown.current = view; }
-  }, [view]);
+  // Where the person came from, for the Back button. Another watch of the class that is open is not another place:
+  // "Back to X" while X is on the screen says nothing.
+  const arrived = (at: View) => {
+    const was = shown.current;
+    if (sameView(was, at)) return;
+    shown.current = at;
+    if (!(was.name === "class" && at.name === "class" && was.className === at.className)) setFrom(was);
+  };
+  useEffect(() => arrived(view), [view]);
 
   const signOut = useCallback((text?: string) => {
     setToken(null); setTokenState(null); setMe(null); setMessage(text ?? "");
@@ -267,7 +272,7 @@ export function App() {
   const showWatch = (className: string, watchId: string) => {
     const next = withApp({ name: "class", className, watchId });
     history.replaceState(history.state, "", toHash(next));
-    shown.current = next;   // the same place, so Back keeps saying where the person came from
+    arrived(next);   // asked for by the class while it opens, so before this page has noted where the person came from
     setView(next);
   };
   const place = (key: PlaceKey) => {

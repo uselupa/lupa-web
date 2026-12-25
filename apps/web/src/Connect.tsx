@@ -40,6 +40,13 @@ function lastSeen(iso?: string): string {
 }
 
 /** "Java, demo.Hard, process 477, started 04:11": what Lupa knows about a program, in the board's order. */
+/** The person's own start of a Python program with lupa run in front. Its options are not sent by the server (they can hold passwords), so "…" stands for them. */
+export function runLine(p: Pick<Proc, "name" | "detail">): string {
+  const first = p.detail || p.name;
+  if (/\.py$/.test(first)) return "lupa run python " + first + " …";
+  return first.includes("/") ? "lupa run " + p.name + " …" : "lupa run python -m " + first + " …";
+}
+
 function describeProc(p: Proc): string {
   const kind = p.language === "python" ? "Python" + (p.version ? " " + p.version : "") : "Java";
   const parts = [kind];
@@ -458,7 +465,7 @@ export function Connect({ apps, probes, me, go, setStatus, refresh }: Shared) {
                       {machine.ok && java.length === 0 && python.length === 0 && (
                         <div className="ac-none inner">
                           <b>Lupa found no Java or Python program running here.</b>
-                          <p>Start your program, then <button type="button" className="ac-link" onClick={() => loadFound()}>look again</button>. A Java program can be joined while it runs. A Python program must be started once with <code>lupa run python app.py</code>.</p>
+                          <p>Start your program, then <button type="button" className="ac-link" onClick={() => loadFound()}>look again</button>. A Java program can be joined while it runs. A Python program is started once with <code>lupa run</code> in front of its own command.</p>
                         </div>
                       )}
                       {machine.ok && pickable.map((p) => {
@@ -490,7 +497,7 @@ export function Connect({ apps, probes, me, go, setStatus, refresh }: Shared) {
                       {machine.ok && python.map((p) => (
                         <div className="ac-pick1 block" key={idOf(p)}>
                           <div className="ac-what"><b>{p.name}</b><small className="mono">{describeProc(p)}</small></div>
-                          <p>{p.name + " cannot be joined while it runs. Start it once with "}<code>lupa run python app.py</code>{", then it appears here."}</p>
+                          <p>{p.name + " cannot be joined while it runs. Stop it, then start it with the command you always use and lupa run in front: "}<code>{runLine(p)}</code></p>
                         </div>
                       ))}
                     </div>

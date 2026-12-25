@@ -10,7 +10,7 @@ with Stack(7704 + _n, 8104 + _n, demo=False) as s:
     pg = s.page
     # ---------- sign-in, first account ----------
     pg.goto(s.web); pg.wait_for_selector("text=Create the first account")
-    s.check(pg.locator(".siterm").count() == 1 and "$ ./lupa server" in text(pg, ".siterm"), "first account: terminal box with the server line")
+    s.check(pg.locator(".siterm").count() == 1 and "$ java -jar lupa-server.jar" in text(pg, ".siterm"), "first account: terminal box with the server line")
     s.check(pg.locator("input[aria-label='Lupa server address']").count() == 1, "server address stays reachable in a 'Server address' disclosure")
     s.check(pg.locator("summary").first.inner_text().startswith("Use an access token instead"), "the token link is the first disclosure")
     s.check(pg.evaluate("getComputedStyle(document.querySelector('.signin')).backgroundImage") == "none", "no glow background")

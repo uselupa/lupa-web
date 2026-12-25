@@ -103,7 +103,6 @@ export function HistoryOverlay({ to, onClose }: { to: string; onClose(): void })
       <aside className="hxo" id="history-page" role="dialog" aria-modal="true" aria-labelledby="hxo-h" ref={panel}>
         <div className="hxo-head">
           <h2 id="hxo-h" tabIndex={-1} ref={heading}>History</h2>
-          <span className="hxo-addr mono">#/history</span>
           <button type="button" className="hxo-close" onClick={onClose}>Close</button>
         </div>
         {failure ? <div className="ac-none dashed hxo-fail" role="status">{failure.text}</div> : (

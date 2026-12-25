@@ -7,14 +7,15 @@ import { shownPackage } from "./railModel";
 import { onFocus, peekFocus, takeFocus } from "./focus";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RawEvent, Run, Selection } from "@lupa/core";
-import { buildRuns, codeChanged, countWords, counted, countedRuns, dropRuns, rememberGone, rememberRuns, nounOf, drag, kind, knownGone, linesWithin, navigate, plural, press, shortClass, state, timeLeft, title, watchToShow } from "@lupa/core";
+import { buildRuns, codeChanged, countWords, counted, countedRuns, dropRuns, rememberGone, rememberRuns, nounOf, drag, kind, knownGone, linesWithin, movedTo, movedWords, navigate, plural, press, shortClass, state, timeLeft, title, watchToShow } from "@lupa/core";
 import { api, type AppInfo, type Me, type Method, type Outline, type Probe, type Source } from "./lupa";
 import { CodeBox, type CodeLine } from "./CodeBox";
 import { LineControl } from "./LineControl";
 import { RunsPanel } from "./RunsPanel";
 import { Inspector } from "./Inspector";
 import { remember } from "./recent";
-import { ago, bare, lineCounts, methodAt, span, spelled, stopsIn } from "./describe";
+import { nameInstances } from "./instances";
+import { CASE_LINE, IF_LINE, LAMBDA_LINE, ago, bare, lineCounts, methodAt, span, spelled, stopsIn } from "./describe";
 
 interface Props {
   app: string;
@@ -39,7 +40,7 @@ interface Props {
 }
 
 
-export function ClassView({ app, className, watchId, me, probes, onOpen, onShow, onChanged, onStatus, onAll, onInfo, onLine, onGoHome, onBackLabel }: Props) {
+export function ClassView({ app, className, watchId, me, probes, apps, onOpen, onShow, onChanged, onStatus, onAll, onInfo, onLine, onGoHome, onBackLabel }: Props) {
   const [source, setSource] = useState<Source | null>(null);
   const [outline, setOutline] = useState<Outline | null>(null);
   const [loaded, setLoaded] = useState<{ id: string; runs: Run[]; gone: boolean; counts: Map<string, Map<number, number>>; held: number; hitsThen: number }>({ id: "", runs: [], gone: false, held: 0, hitsThen: 0, counts: new Map() });
@@ -80,7 +81,9 @@ export function ClassView({ app, className, watchId, me, probes, onOpen, onShow,
   }, [app, className, outdated]);
 
   openIdRef.current = open?.id ?? "";
-  const runs: Run[] = open && loaded.id === open.id ? loaded.runs : [];
+  const plainRuns: Run[] = open && loaded.id === open.id ? loaded.runs : [];
+  // Two copies of the program on one machine share its host name, so a run says which of them it came from.
+  const runs: Run[] = useMemo(() => nameInstances(plainRuns, apps.find((a) => a.app === app)?.agents ?? []), [plainRuns, apps, app]);
   const hits = open?.hits ?? 0;
   // Following the newest capture is the default and it lasts until the person steps back by hand. It is kept here, outside the
   // answers of the poll, so a run that arrives while an answer is still on its way cannot undo it.
@@ -283,9 +286,9 @@ export function ClassView({ app, className, watchId, me, probes, onOpen, onShow,
     else if (openState?.done) barBody = <><b>Done.</b>{" " + (open.hits ? openState.text.replace(/\.$/, "") + ": " + countWords(open, countedRuns(seen ?? open, runs.length, held)) + "." : openState.text)}</>;
     else if (openState?.word === "Not connected") barBody = <><b>Not connected.</b>{" " + openState.text}</>;
     else if (open.hits > 0 && open.kind === "exception") barBody = <><b>{"Watching every error in " + fileName + "."}</b>{" Any error thrown in this class is caught here with its values. It stops at " + (open.maxHits ?? 200).toLocaleString("en-GB") + " errors: " + open.hits.toLocaleString("en-GB") + " so far" + (newestAgo ? ", newest " + newestAgo : "") + "."}</>;
-    else if (open.hits > 0) barBody = <><b>Got values.</b>{(kind(open) === "blk" ? " Watching lines " + open.line + " to " + open.endLine + groupWords(open) + ". " + countWords(open, countedRuns(seen ?? open, runs.length, held)) + (newestAgo ? ", newest " + newestAgo : "") + "." : " " + countWords(open) + " so far" + (newestAgo ? ", newest " + newestAgo : "") + ". It stops at " + limit + " " + nounOf(open) + "s" + (stops ? " or in " + stops : "") + ".")}</>;
+    else if (open.hits > 0) barBody = <><b>Got values.</b>{(movedWords(open) ? " " + movedWords(open) : "") + (kind(open) === "blk" ? " Watching lines " + open.line + " to " + open.endLine + groupWords(open) + ". " + countWords(open, countedRuns(seen ?? open, runs.length, held)) + (newestAgo ? ", newest " + newestAgo : "") + "." : " " + countWords(open) + " so far" + (newestAgo ? ", newest " + newestAgo : "") + ". It stops at " + limit + " " + nounOf(open) + "s" + (stops ? " or in " + stops : "") + ".")}</>;
     else if (openState?.key === "waiting" && open.agents.length === 0) barBody = <><b>Waiting.</b>{" " + openState.text}</>;
-    else barBody = <><b>{"Waiting for your code to run " + (open.kind === "exception" ? "in this class" : "line " + open.line) + "."}</b>{" " + (openState?.text ?? "")}</>;
+    else barBody = <><b>{"Waiting for your code to run " + (open.kind === "exception" ? "in this class" : "line " + (movedTo(open) ?? open.line)) + "."}</b>{" " + (openState?.text ?? "")}</>;
   }
   const away = openState?.word === "Not connected";
   const barKind = !open ? "" : openState?.done && openState.key === "problem" ? " bad" : openState?.done ? " done" : !me.write ? " look" : away ? " wait" : open.hits > 0 ? " got" : " wait";
@@ -294,7 +297,7 @@ export function ClassView({ app, className, watchId, me, probes, onOpen, onShow,
     ? <span className="lookline"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2" /><path d="M7 9V6a3 3 0 0 1 6 0v3" /></svg>You can only look, so there are no Watch buttons.</span>
     : sel ? null
     : open && run && kind(open) === "err" ? <><span><i className="lg tri" aria-hidden="true" />an error was thrown on this line</span><span><span className="nomarktext">no mark</span>no error seen</span></>
-    : open && run && kind(open) === "blk" ? <><span><i className="lg dot" aria-hidden="true" />ran</span><span><i className="lg square" aria-hidden="true" />did not run (line dimmed)</span><span><i className="lg tint" aria-hidden="true" />lines you watch (tinted)</span></>
+    : open && run && kind(open) === "blk" ? <><span><i className="lg dot" aria-hidden="true" />ran</span><span><i className="lg square" aria-hidden="true" />did not run (line dimmed)</span><span><i className="lg tint" aria-hidden="true" />lines you watch (tinted)</span>{lines.some((l) => l.n >= open.line && l.n <= open.endLine && IF_LINE.test(l.text)) && <span><b className="lgword">went in / skipped</b>whether the if on that line was entered</span>}{lines.some((l) => l.n >= open.line && l.n <= open.endLine && LAMBDA_LINE.test(l.text) && !CASE_LINE.test(l.text)) && <span><b className="lgword">lambda called / not called</b>whether the function handed over there ran</span>}</>
     : open && run ? <><span><i className="lg dot" aria-hidden="true" />ran in this run</span><span><b className="plus">+</b>click to watch</span><span><b className="q">?</b>Lupa is not sure.</span></>
     : open && !openState?.done && open.kind !== "exception" ? <><span><i className="lg ring" aria-hidden="true" />This line is watched and has not run yet</span><span><b>Click</b>{" another line to add a watch"}</span></>
     : <span>Click a line to watch it, or drag over several lines for a block.</span>;

@@ -135,7 +135,7 @@ export function SignIn({ onToken, message }: { onToken: (token: string) => void;
         {setup && (
           <aside className="siterm" aria-label="Where to find the setup code">
             <div className="sitermhead">Terminal where you started the server</div>
-            <div>$ ./lupa server</div>
+            <div>$ java -jar lupa-server.jar</div>
             <div>{"Lupa server started on " + address}</div>
             <div className="amber">no account yet: open the web screen and create the first one with this setup code: <span className="sitermcode">the setup code</span></div>
             <div className="sitermfoot">Your server prints its own code in this place. Type the code at the end of that line into the <span className="wide-only">box on the left.</span><span className="narrow-only">Setup code box.</span></div>

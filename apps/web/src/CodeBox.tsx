@@ -5,7 +5,7 @@ import { VarTable } from "./ValueGrid";
 import { kind, shortClass, title } from "@lupa/core";
 import type { Selection } from "@lupa/core";
 import type { Probe } from "./lupa";
-import { LAMBDA_LINE, canon, lambdaRan } from "./describe";
+import { CASE_LINE, IF_LINE, LAMBDA_LINE, canon, lambdaRan } from "./describe";
 
 const JAVA = new Set("abstract boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new null package private protected public record return short static super switch synchronized this throw throws transient try var void volatile while true false".split(" "));
 const PY = new Set("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case self".split(" "));
@@ -175,16 +175,16 @@ export function CodeBox(p: Props) {
         const reads = run && run.kind === "mth" && run.frames[0].line === n ? referenced(line.text, run.frames[0].vals) : [];
         const thrownTimes = thrown ? (p.thrown?.get(n) ?? 1) : 0;
         const expandedHere = changes.filter((c) => p.openChips.has(n + "/" + c.name) && (asObject(c.value) || asContainer(c.value))).map((c) => [c.name, c.value] as [string, string]);
-        const branches: { yes: boolean; text: string }[] = [];
+        const branches: { yes: boolean; text: string; why: string }[] = [];
         if (run && run.kind === "blk" && ran) {
-          if (/^\s*(\}\s*else\s+)?if\b.*\{\s*$/.test(line.text)) {
+          if (IF_LINE.test(line.text)) {
             let next = n + 1;
             while (next <= last && /^\s*(\/\/.*)?$/.test(textOf.get(next) || "")) next++;
-            if (next <= last) { const went = run.path!.includes(next); branches.push({ yes: went, text: went ? "went in" : "skipped" }); }
+            if (next <= last) { const went = run.path!.includes(next); branches.push({ yes: went, text: went ? "went in" : "skipped", why: went ? "The condition was true in this run, so the lines inside this if ran." : "The condition was false in this run, so the lines inside this if did not run." }); }
           }
-          if (LAMBDA_LINE.test(line.text) && !/^\s*(case|default)\b/.test(line.text)) {
+          if (LAMBDA_LINE.test(line.text) && !CASE_LINE.test(line.text)) {
             const called = lambdaRan(run, n, (line) => textOf.get(line));
-            if (called || !run.cut) branches.push({ yes: called, text: called ? "lambda called" : "lambda not called" });
+            if (called || !run.cut) branches.push({ yes: called, text: called ? "lambda called" : "lambda not called", why: called ? "The function written on this line was called in this run." : "This line ran, but the function written on it was not called in this run." });
           }
         }
         const hasNotes = changes.length > 0 || branches.length > 0 || reads.length > 0 || thrown;
@@ -193,7 +193,7 @@ export function CodeBox(p: Props) {
           <span className={"chips" + (below ? " below" : "")}>
             {thrown && <span className="thrownote">{exceptionName(run!.what) + " thrown here" + (thrownTimes > 1 ? ", " + thrownTimes + " times" : "")}</span>}
             {reads.map(([k, v]) => <span key={k} className="chip" title={k + " = " + v}><i>{k} = </i>{compactValue(v)}</span>)}
-            {branches.map((b) => <span key={b.text} className={"branch " + (b.yes ? "yes" : "no")}>{b.text}</span>)}
+            {branches.map((b) => <span key={b.text} className={"branch " + (b.yes ? "yes" : "no")} title={b.why}>{b.text}</span>)}
             {changes.map((c) => {
               const key = n + "/" + c.name;
               const expandable = Boolean(asObject(c.value) || asContainer(c.value));

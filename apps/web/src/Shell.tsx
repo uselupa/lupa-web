@@ -53,7 +53,7 @@ export function hostOf(info: AppInfo | undefined): string {
   return hosts.length === 0 ? "" : hosts[0] + (hosts.length > 1 ? " +" + (hosts.length - 1) : "");
 }
 
-function HostChip({ apps, app, onPick, onConnect }: { apps: AppInfo[]; app: string; onPick(app: string): void; onConnect(): void }) {
+function HostChip({ write, apps, app, onPick, onConnect }: { write: boolean; apps: AppInfo[]; app: string; onPick(app: string): void; onConnect(): void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const current = apps.find((a) => a.app === app);
@@ -82,7 +82,7 @@ function HostChip({ apps, app, onPick, onConnect }: { apps: AppInfo[]; app: stri
               <i className={"hdot" + (a.agents.some((g) => g.online) ? "" : " off")} aria-hidden="true" /><span className="mono">{a.app}</span>{hostOf(a) && <span className="muted">{"on " + hostOf(a)}</span>}
             </button>
           ))}
-          <button type="button" className="hostconnect" onClick={() => { setOpen(false); onConnect(); }}>+ Connect another program</button>
+          {write && <button type="button" className="hostconnect" onClick={() => { setOpen(false); onConnect(); }}>+ Connect another program</button>}
         </div>
       )}
     </div>
@@ -112,21 +112,21 @@ export function TopBar(p: TopBarProps) {
     <header className={"top" + (menuOpen || (rail && rail.open) ? " dimmed" : "")} aria-label="Lupa top bar" onClick={menuOpen ? onMenu : undefined}>
       <a className="brand" href="#/" aria-label="Lupa, home"><Logo /></a>
       {backLabel && (
-        <button type="button" className="backbtn" onClick={onBack}>
+        <button type="button" className="backbtn" aria-label={"Back to " + backLabel.replace(/\.java$/, "")} onClick={onBack}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 10H4M9 5l-5 5 5 5" /></svg><span className="backtxt" title={"Back to " + backLabel}>Back to <MidName name={backLabel.replace(/\.java$/, "")} /></span>
         </button>
       )}
       {rail && (
-        <button type="button" className="railbtn" aria-expanded={rail.open} onClick={rail.onToggle}>
+        <button type="button" className="railbtn" aria-label="Watches and classes" aria-expanded={rail.open} onClick={rail.onToggle}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01" /></svg><span>Watches and classes</span>
         </button>
       )}
-      <HostChip apps={apps} app={shared.app} onPick={onPickApp} onConnect={() => shared.go({ name: "connect" })} />
+      <HostChip write={me.write} apps={apps} app={shared.app} onPick={onPickApp} onConnect={() => shared.go({ name: "connect" })} />
       <Finder {...shared} variant="top" compact={narrow} slash={view.name !== "home"} />
       <span className="topright">
         {!me.write && <span className="lookpill" title="You can read everything. You cannot start or stop a watch.">Can only look</span>}
         <span className="who">{me.name}</span>
-        <button type="button" className="menubtn" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={onMenu}>
+        <button type="button" className="menubtn" aria-label="Menu" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={onMenu}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" /></svg><span>Menu</span>
         </button>
       </span>

@@ -3,6 +3,7 @@ import type { Probe } from "@lupa/core";
 import { kind, state } from "@lupa/core";
 import { shortClass } from "@lupa/core";
 import { Finder } from "./Finder";
+import { OffButton } from "./ReadOnly";
 import { lastOpened } from "./recent";
 import { Wrapped } from "./names";
 import { watchPhrase } from "./describe";
@@ -40,6 +41,14 @@ const STEPS = [
   "The values show up next to the code. Nothing in your app is changed or restarted."
 ];
 
+/** The same three steps for a person who can only look: nothing here asks them to do what they cannot do. */
+const LOOK_STEPS = [
+  "Open a class that somebody watches. All watches lists them.",
+  "Step through the runs to see the values each one had.",
+  "To start a watch yourself, ask an administrator for the role Can look and change watches."
+];
+const NO_CONNECT = "You can only look, so connecting is off. Ask an administrator for the role Can look and change watches.";
+
 const SAYS: Record<string, string> = { capturing: "has values", waiting: "is waiting for your code to run", ready: "is ready, nothing has run through it yet", problem: "has a problem", finished: "is finished" };
 
 /** "Your watch on line 49 has values." for the newest watch this person has on the class, or "" when they have none. */
@@ -65,7 +74,7 @@ export function Home({ loaded, shared, app, probes, me, onOpen }: Props) {
         <section className="hero">
           <h1>Connect a program <span>to start</span></h1>
           <p className="lead">Lupa watches a program that is already running. Watching changes nothing in your program. A Java program that is already running is joined with no restart. A Python program, or a program you start new, is started once with lupa run.</p>
-          <div className="herorow"><button type="button" className="primary" onClick={() => shared.go({ name: "connect" })}>Connect a program</button></div>
+          <div className="herorow">{me.write ? <button type="button" className="primary" onClick={() => shared.go({ name: "connect" })}>Connect a program</button> : <p>{NO_CONNECT}</p>}</div>
         </section>
         <section className="card"><div className="dashnote">No program is connected yet, so there are no classes and no watches to show. They appear on the left as soon as you connect one.</div></section>
       </div>
@@ -83,8 +92,8 @@ export function Home({ loaded, shared, app, probes, me, onOpen }: Props) {
         <h1>Which class do you <span>suspect?</span></h1>
         <Finder {...shared} variant="big" slash />
         <div className="herorow">
-          <p>Lupa opens the real source. You pick lines. No new build and no restart.</p>
-          <button type="button" onClick={() => shared.go({ name: "connect" })}>+ Connect another program</button>
+          <p>{me.write ? "Lupa opens the real source. You pick lines. No new build and no restart." : "Lupa opens the real source and shows what others captured. " + NO_CONNECT}</p>
+          {me.write ? <button type="button" onClick={() => shared.go({ name: "connect" })}>+ Connect another program</button> : <OffButton reason={NO_CONNECT}>+ Connect another program</OffButton>}
         </div>
       </section>
       <div className="homecards">
@@ -106,8 +115,8 @@ export function Home({ loaded, shared, app, probes, me, onOpen }: Props) {
           {every.length > names.length && <p className="pickmore">{names.length + " of " + every.length.toLocaleString("en-GB") + " classes. Open the rail for the rest."}</p>}
         </section>
         <section className="card how">
-          <h2>How a watch works</h2>
-          <ol>{STEPS.map((s) => <li key={s}>{s}</li>)}</ol>
+          <h2>{me.write ? "How a watch works" : "What you can do here"}</h2>
+          <ol>{(me.write ? STEPS : LOOK_STEPS).map((s) => <li key={s}>{s}</li>)}</ol>
         </section>
       </div>
     </div>

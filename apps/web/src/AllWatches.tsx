@@ -1,6 +1,6 @@
 import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Probe } from "@lupa/core";
-import { countWords, knownGone, knownRuns, nounOf, plural, state, thousands } from "@lupa/core";
+import { countWords, movedTo, knownGone, knownRuns, nounOf, plural, state, thousands } from "@lupa/core";
 import { api } from "./lupa";
 import { newestSeen } from "./newest";
 import { useKnown, type Shared } from "./shared";
@@ -55,7 +55,7 @@ const under = (pkg: string, root: string): string => (root && pkg === root ? "" 
 export function watchLabel(p: Probe): string {
   if (p.kind === "exception") return "Errors in";
   if (p.label) return "What comes into " + p.label + " in";
-  return (p.endLine > p.line ? "Lines " + p.line + " to " + p.endLine : "Line " + p.line) + " in";
+  return (p.endLine > p.line ? "Lines " + p.line + " to " + p.endLine : "Line " + p.line + (movedTo(p) === null ? "" : ", watched at " + movedTo(p))) + " in";
 }
 
 const dotOf = (g: Group) => g === "bad" ? <span className="aw-dot bad" aria-hidden="true">!</span> : g === "done" ? <span className="aw-dot done" aria-hidden="true" /> : <span className={"aw-dot " + (g === "got" ? "got" : "wait")} aria-hidden="true" />;
@@ -75,7 +75,18 @@ function describeRow(p: Row, g: Group, newestAt: string | undefined, ctx: Ctx): 
       ? { did: s.word, end: stopsIn(p.expiresAt), below: <span className="aw-why bad">{s.text}</span>, actions: openBtn() }
       : { did: state(p).word === "Not connected" ? "Not connected" : "Waiting for your code to run", end: stopsIn(p.expiresAt), actions: openBtn() };
   }
-  if (g === "bad") return { did: "Nothing happened", end: "", below: <span className="aw-why bad">{state(p).text}</span>, actions: openBtn() };
+  const off = (text: string) => <OffControl label={text + ", off"} describedBy="aw-look-why" onPress={ctx.why} className="aw-offbtn"><span>{text}</span></OffControl>;
+  const again = (
+    <span className="aw-acts2">
+      {ctx.write ? <button type="button" onClick={() => ctx.again(p)}>Watch again</button> : off("Watch again")}
+      {ctx.write ? <button type="button" onClick={() => ctx.remove(p)}>Remove</button> : off("Remove")}
+    </span>
+  );
+  // A watch that could not be applied keeps its reason after its time is over; only the way to go on differs.
+  if (g === "bad") {
+    const over = p.status === "EXPIRED";
+    return { did: "Nothing happened", end: over ? "ended " + clockOf(p.expiresAt) : "", below: <><span className="aw-why bad">{state(p).text}</span>{over && again}</>, actions: openBtn() };
+  }
   const secs = p.createdAt ? Math.max(1, Math.round((new Date(p.expiresAt).getTime() - new Date(p.createdAt).getTime()) / 1000)) : 0;
   const lasted = secs === 0 ? "" : secs < 90 ? plural(secs, "second") : plural(Math.round(secs / 60), "minute");
   const limit = p.ended === "limit";
@@ -88,16 +99,12 @@ function describeRow(p: Row, g: Group, newestAt: string | undefined, ctx: Ctx): 
     : limit
       ? "Watch again starts a new watch on " + (p.endLine > p.line ? "lines " + p.line + " to " + p.endLine : "line " + p.line) + " with its own " + (noun === "run" ? "runs" : noun === "error" ? "errors" : "captures") + ". What this one collected stays under this finished watch until you remove it. Lupa keeps only the newest events, up to the limit set when the server started."
       : "The watch ended" + (lasted ? " after " + lasted : "") + " with " + count + ". Open them, or watch again to wait longer.";
-  const off = (text: string) => <OffControl label={text + ", off"} describedBy="aw-look-why" onPress={ctx.why} className="aw-offbtn"><span>{text}</span></OffControl>;
   return {
     did: said, end: "ended " + clockOf(p.expiresAt),
     below: (
       <>
         <span className={p.hits === 0 ? "aw-why bad" : "aw-why"}>{why}</span>
-        <span className="aw-acts2">
-          {ctx.write ? <button type="button" onClick={() => ctx.again(p)}>Watch again</button> : off("Watch again")}
-          {ctx.write ? <button type="button" onClick={() => ctx.remove(p)}>Remove</button> : off("Remove")}
-        </span>
+        {again}
       </>
     ),
     actions: p.hits > 0 ? openBtn() : null
@@ -112,7 +119,7 @@ const WatchRow = memo(function WatchRow({ p, g, newestAt, checked, ctx }: RowPro
   return (
     <div className={"aw-row" + (g === "bad" ? " failed" : "") + (g === "done" ? " done" : "")} role="row" data-id={p.id}>
       <span className="aw-c1" role="cell">
-        {g === "done" ? null : ctx.write ? (
+        {g === "done" || p.status === "EXPIRED" ? null : ctx.write ? (
           <label className="aw-pick">
             <input type="checkbox" checked={checked} aria-label={"Select " + label + " " + simpleName(p.class)} onChange={(e) => ctx.pick(p.id, e.target.checked)} />
             <span className="aw-box" aria-hidden="true">{TICK}</span>
@@ -190,7 +197,7 @@ export function AllWatches(props: Shared & { hasApp?: boolean }) {
 
   const toggle = (id: string, on: boolean) => setPicked((old) => { const n = new Set(old); if (on) n.add(id); else n.delete(id); return n; });
   // Only watches that still run can be picked: a finished one has Remove on its own row and no checkbox.
-  const pickable = useMemo(() => inView.filter((p) => groupOf(p) !== "done"), [inView]);
+  const pickable = useMemo(() => inView.filter((p) => p.status !== "EXPIRED" && groupOf(p) !== "done"), [inView]);
   const chosen = pickable.filter((p) => picked.has(p.id));
 
   async function stopChosen() {
